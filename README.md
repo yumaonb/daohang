@@ -16,7 +16,7 @@
 - 单个 IP 连续失败 5 次后锁定 15 分钟；从第 3 次失败起要求完成轻量级 PoW 挑战，以提高自动化爆破成本。
 - 多个 IP 累计失败后只会提高全局挑战门槛，不会因为少量失败而全局禁用登录。
 - 会话 token 使用安全随机数生成，持久化时只保存 SHA-256 摘要；Cookie 使用 `HttpOnly`、`Secure` 和 `SameSite=Lax`。
-- 所有写接口校验 `Origin` 和请求方法，并限制请求体大小。
+- 所有写接口校验 `Origin` 是否在配置的允许站点列表中，并校验请求方法和请求体大小。
 - 前端使用 DOM API 和 `textContent` 渲染数据，不使用 `innerHTML`；响应带有 CSP、禁止嵌套和内容类型保护。
 - 支持受控代理 IP 解析，默认只信任本机回环代理，避免伪造 `X-Forwarded-For`。
 - 数据文件使用原子写入，数据目录和文件权限限制为仅服务用户可访问。
@@ -50,7 +50,7 @@ cp .env.example .env
 
 ```dotenv
 LISTEN_ADDR=127.0.0.1:8080
-SITE_ORIGIN=http://localhost:8080
+SITE_ORIGINS=http://localhost:8080
 PASSWORD_HASH='$argon2id$v=19$m=65536,t=1,p=4$...$...'
 TRUST_PROXY=false
 TRUSTED_PROXY_CIDRS=127.0.0.0/8,::1/128
@@ -69,17 +69,28 @@ Windows 下构建和运行 `nav.exe` 即可。仓库中的 `1.bat` 只是本地�
 | 变量 | 必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `PASSWORD_HASH` | 是 | 无 | Argon2id PHC 字符串，可通过 `-gen-hash` 生成。 |
-| `SITE_ORIGIN` | 是 | 无 | 浏览器访问的完整源，例如 `https://nav.example.com`，不能带路径。 |
+| `SITE_ORIGINS` | 是* | 无 | 允许的浏览器完整源列表，使用英文逗号分隔，每一项都不能带路径。 |
+| `SITE_ORIGIN` | 是* | 无 | 兼容旧配置的单个源；未设置 `SITE_ORIGINS` 时生效。两者同时设置时使用 `SITE_ORIGINS`。 |
 | `LISTEN_ADDR` | 否 | `127.0.0.1:8080` | HTTP 监听地址。 |
 | `TRUST_PROXY` | 否 | `false` | 只有确实位于可信反向代理后方时才设为 `true`。 |
 | `TRUSTED_PROXY_CIDRS` | 否 | `127.0.0.0/8,::1/128` | 允许提供真实客户端 IP 的代理网段。 |
 
+`SITE_ORIGINS` 和 `SITE_ORIGIN` 至少设置一个，推荐使用 `SITE_ORIGINS`。
+
 程序启动时会读取当前目录的 `.env`，但不会覆盖已经存在的系统环境变量。生产环境优先使用系统环境变量；真实 `.env` 和 `data/` 已被 `.gitignore` 排除，不要提交或公开。
+
+多个域名指向同一站点时，把所有浏览器实际访问的源写入 `SITE_ORIGINS`，例如：
+
+```dotenv
+SITE_ORIGINS=https://nav.example.com,https://backup.example.com
+```
+
+最多支持 32 个源。每个值都必须包含协议和主机名，不能带路径、查询参数或片段；协议和主机名会按不区分大小写进行比较。`SITE_ORIGIN` 保留用于旧配置兼容。
 
 ## 公网部署
 
 1. 使用 Caddy、Nginx 等反向代理终止 HTTPS，并让应用只监听 `127.0.0.1` 或内网地址。
-2. `SITE_ORIGIN` 必须和浏览器实际访问的源完全一致。
+2. `SITE_ORIGINS` 必须包含浏览器实际访问的每一个源，不能只配置主域名。
 3. 必须在代理层覆盖 `X-Real-IP` / `X-Forwarded-For`，不要原样透传客户端提供的值。
 4. 只有代理来源可信时才设置 `TRUST_PROXY=true`，并让 `TRUSTED_PROXY_CIDRS` 尽量精确。
 5. 不要绕过反向代理直接暴露应用端口。公网使用 `Secure` Cookie，必须通过 HTTPS 登录。

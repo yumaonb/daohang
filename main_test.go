@@ -289,10 +289,10 @@ func TestGlobalFailuresRequireChallengeForFreshIP(t *testing.T) {
 			nav: Navigation{Categories: []Category{}},
 			cfg: Config{SessionTimeoutDays: defaultSessionDays, SiteTitle: defaultSiteTitle, PasswordEnabled: true},
 		},
-		password:   &passwordHash{},
-		siteOrigin: "https://nav.example.com",
-		sessions:   &sessionStore{sessions: make(map[string]*sessionRecord)},
-		limiter:    &loginLimiter{ips: make(map[string]loginAttempt)},
+		password:    &passwordHash{},
+		siteOrigins: []string{"https://nav.example.com"},
+		sessions:    &sessionStore{sessions: make(map[string]*sessionRecord)},
+		limiter:     &loginLimiter{ips: make(map[string]loginAttempt)},
 	}
 	for _, ip := range []string{"198.51.100.1", "198.51.100.2", "203.0.113.4"} {
 		s.limiter.recordFailure(ip, now)
@@ -419,6 +419,33 @@ func TestValidationOriginAndProxyIP(t *testing.T) {
 	}
 	if originMatches("", origin) || !originMatches("https://NAV.example.com", origin) || originMatches("http://nav.example.com", origin) {
 		t.Fatal("origin comparison incorrect")
+	}
+	origins, err := normalizeSiteOrigins("https://nav.example.com/, https://backup.example.com,https://NAV.example.com")
+	if err != nil {
+		t.Fatalf("origin list normalization failed: %v", err)
+	}
+	if len(origins) != 2 || origins[0] != "https://nav.example.com" || origins[1] != "https://backup.example.com" {
+		t.Fatalf("origin list normalization returned %v", origins)
+	}
+	if originMatchesAny("https://evil.example.com", origins) {
+		t.Fatal("unlisted origin accepted")
+	}
+	if !originMatchesAny("https://BACKUP.example.com", origins) {
+		t.Fatal("listed alternate origin rejected")
+	}
+	if _, err := normalizeSiteOrigins("https://nav.example.com,"); err == nil {
+		t.Fatal("empty origin entry accepted")
+	}
+	t.Setenv("SITE_ORIGINS", "")
+	t.Setenv("SITE_ORIGIN", "https://legacy.example.com/")
+	configured, err := configuredSiteOrigins()
+	if err != nil || len(configured) != 1 || configured[0] != "https://legacy.example.com" {
+		t.Fatalf("legacy origin fallback failed: %v %v", configured, err)
+	}
+	t.Setenv("SITE_ORIGINS", "https://nav.example.com,https://backup.example.com")
+	configured, err = configuredSiteOrigins()
+	if err != nil || len(configured) != 2 || configured[0] != "https://nav.example.com" {
+		t.Fatalf("origin list configuration failed: %v %v", configured, err)
 	}
 
 	trustedNets, err := parseTrustedProxyCIDRs("10.0.0.0/8")
@@ -576,10 +603,10 @@ func TestAPIProtectionLoginAndAtomicSaves(t *testing.T) {
 			nav: Navigation{Categories: []Category{}},
 			cfg: Config{SessionTimeoutDays: 7, SiteTitle: defaultSiteTitle, PasswordEnabled: true},
 		},
-		password:   ph,
-		siteOrigin: origin,
-		sessions:   &sessionStore{sessions: make(map[string]*sessionRecord)},
-		limiter:    &loginLimiter{ips: make(map[string]loginAttempt)},
+		password:    ph,
+		siteOrigins: []string{origin, "https://backup.example.com"},
+		sessions:    &sessionStore{sessions: make(map[string]*sessionRecord)},
+		limiter:     &loginLimiter{ips: make(map[string]loginAttempt)},
 	}
 	handler := s.gzipMiddleware(s.withSecurityHeaders(http.HandlerFunc(s.route)))
 
@@ -617,6 +644,19 @@ func TestAPIProtectionLoginAndAtomicSaves(t *testing.T) {
 		t.Fatal("login cookie missing security attributes")
 	}
 	sessionCookie := cookies[0]
+
+	writeReq := httptest.NewRequest(http.MethodPost, "https://backup.example.com/api/save", nil)
+	writeReq.Header.Set("Origin", "https://backup.example.com")
+	writeResp := httptest.NewRecorder()
+	if !s.requireWrite(writeResp, writeReq, false) {
+		t.Fatalf("alternate origin write rejected: %d %s", writeResp.Code, writeResp.Body.String())
+	}
+	writeReq = httptest.NewRequest(http.MethodPost, "https://evil.example.com/api/save", nil)
+	writeReq.Header.Set("Origin", "https://evil.example.com")
+	writeResp = httptest.NewRecorder()
+	if s.requireWrite(writeResp, writeReq, false) {
+		t.Fatal("unlisted origin write accepted")
+	}
 
 	req := httptest.NewRequest(http.MethodGet, origin+"/api/data", nil)
 	req.AddCookie(sessionCookie)
@@ -795,10 +835,10 @@ func TestLoginRequiresChallengeAfterThirdFailure(t *testing.T) {
 			nav: Navigation{Categories: []Category{}},
 			cfg: Config{SessionTimeoutDays: defaultSessionDays, SiteTitle: defaultSiteTitle, PasswordEnabled: true},
 		},
-		password:   testHash(t, password),
-		siteOrigin: "https://nav.example.com",
-		sessions:   &sessionStore{sessions: make(map[string]*sessionRecord)},
-		limiter:    &loginLimiter{ips: make(map[string]loginAttempt)},
+		password:    testHash(t, password),
+		siteOrigins: []string{"https://nav.example.com"},
+		sessions:    &sessionStore{sessions: make(map[string]*sessionRecord)},
+		limiter:     &loginLimiter{ips: make(map[string]loginAttempt)},
 	}
 	handler := http.HandlerFunc(s.route)
 	login := func(body string) *httptest.ResponseRecorder {

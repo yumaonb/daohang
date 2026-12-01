@@ -58,6 +58,7 @@ const (
 	sessionWriteDelay   = time.Minute
 	maxUserAgentBytes   = 512
 	maxSessions         = 64
+	maxSiteOrigins      = 32
 	minSessionDays      = 1
 	maxSessionDays      = 400
 	defaultSessionDays  = 7
@@ -173,7 +174,7 @@ type store struct {
 type server struct {
 	store            *store
 	password         *passwordHash
-	siteOrigin       string
+	siteOrigins      []string
 	trustProxy       bool
 	trustedProxyNets []*net.IPNet
 	sessions         *sessionStore
@@ -215,9 +216,9 @@ func run() error {
 	if address == "" {
 		address = listenAddrDefault
 	}
-	origin, err := normalizeSiteOrigin(os.Getenv("SITE_ORIGIN"))
+	origins, err := configuredSiteOrigins()
 	if err != nil {
-		return fmt.Errorf("SITE_ORIGIN 配置无效: %w", err)
+		return fmt.Errorf("SITE_ORIGINS 或 SITE_ORIGIN 配置无效: %w", err)
 	}
 	ph, err := parsePasswordHash(os.Getenv("PASSWORD_HASH"))
 	if err != nil {
@@ -239,7 +240,7 @@ func run() error {
 	s := &server{
 		store:            st,
 		password:         ph,
-		siteOrigin:       origin,
+		siteOrigins:      origins,
 		trustProxy:       trustProxy,
 		trustedProxyNets: trustedProxyNets,
 		sessions:         persistedSessions,
@@ -1536,7 +1537,7 @@ func (s *server) requireWrite(w http.ResponseWriter, r *http.Request, requireJSO
 		return false
 	}
 	// Origin 缺失时也必须拒绝，防止非浏览器客户端或 CSRF 绕过。
-	if !originMatches(r.Header.Get("Origin"), s.siteOrigin) {
+	if !originMatchesAny(r.Header.Get("Origin"), s.siteOrigins) {
 		writeError(w, http.StatusForbidden, "请求来源不允许")
 		return false
 	}
@@ -1714,6 +1715,41 @@ func normalizeSiteOrigin(raw string) (string, error) {
 	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host), nil
 }
 
+func normalizeSiteOrigins(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, errors.New("必须设置至少一个完整站点地址，例如 https://nav.example.com")
+	}
+	parts := strings.Split(raw, ",")
+	if len(parts) > maxSiteOrigins {
+		return nil, fmt.Errorf("站点地址不能超过 %d 个", maxSiteOrigins)
+	}
+	origins := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
+	for i, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			return nil, fmt.Errorf("第 %d 个站点地址为空", i+1)
+		}
+		origin, err := normalizeSiteOrigin(part)
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 个站点地址无效: %w", i+1, err)
+		}
+		if _, ok := seen[origin]; ok {
+			continue
+		}
+		seen[origin] = struct{}{}
+		origins = append(origins, origin)
+	}
+	return origins, nil
+}
+
+func configuredSiteOrigins() ([]string, error) {
+	raw := os.Getenv("SITE_ORIGINS")
+	if strings.TrimSpace(raw) == "" {
+		raw = os.Getenv("SITE_ORIGIN")
+	}
+	return normalizeSiteOrigins(raw)
+}
+
 func originMatches(origin, expected string) bool {
 	if origin == "" {
 		return false
@@ -1726,6 +1762,15 @@ func originMatches(origin, expected string) bool {
 		return false
 	}
 	return strings.ToLower(u.Scheme)+"://"+strings.ToLower(u.Host) == expected
+}
+
+func originMatchesAny(origin string, expected []string) bool {
+	for _, candidate := range expected {
+		if originMatches(origin, candidate) {
+			return true
+		}
+	}
+	return false
 }
 
 func remoteIP(r *http.Request) string {
