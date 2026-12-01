@@ -70,8 +70,28 @@ func TestPasswordHashFormatAndVerification(t *testing.T) {
 	if verifyPassword(parsed, password+"x") {
 		t.Fatal("incorrect password accepted")
 	}
+	for name, value := range map[string]string{
+		"single quoted": "'" + encoded + "'",
+		"double quoted": `"` + encoded + `"`,
+		"padded quoted": " \t' " + encoded + " ' \r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			parsed, err := parsePasswordHash(value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !verifyPassword(parsed, password) {
+				t.Fatal("correct password rejected")
+			}
+		})
+	}
 	if _, err := parsePasswordHash("$argon2id$v=19$m=32,t=1,p=4$YWJjZA==$YWJjZA=="); err == nil {
 		t.Fatal("weak parameters accepted")
+	}
+	for _, value := range []string{"'" + encoded, encoded + "'", `"` + encoded, encoded + `"`} {
+		if _, err := parsePasswordHash(value); err == nil {
+			t.Fatal("malformed surrounding quote accepted")
+		}
 	}
 }
 

@@ -1638,7 +1638,14 @@ func validateConfig(cfg Config) error {
 }
 
 func parsePasswordHash(encoded string) (*passwordHash, error) {
-	parts := strings.Split(strings.TrimSpace(encoded), "$")
+	encoded = strings.TrimSpace(encoded)
+	if len(encoded) >= 2 {
+		first, last := encoded[0], encoded[len(encoded)-1]
+		if (first == '\'' && last == '\'') || (first == '"' && last == '"') {
+			encoded = strings.TrimSpace(encoded[1 : len(encoded)-1])
+		}
+	}
+	parts := strings.Split(encoded, "$")
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != "v=19" {
 		return nil, errors.New("必须为 argon2id v=19 的 PHC 字符串")
 	}
