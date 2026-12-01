@@ -904,11 +904,11 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) (string, C
 		}
 		return "", cfg, false
 	}
-	s.setSessionCookie(w, cookie.Value, cfg)
+	s.setSessionCookie(w, cookie.Value, cfg, s.requestUsesHTTPS(r))
 	return cookie.Value, cfg, true
 }
 
-func (s *server) setSessionCookie(w http.ResponseWriter, token string, cfg Config) {
+func (s *server) setSessionCookie(w http.ResponseWriter, token string, cfg Config, secure bool) {
 	if token == "" {
 		return
 	}
@@ -924,13 +924,13 @@ func (s *server) setSessionCookie(w http.ResponseWriter, token string, cfg Confi
 		MaxAge:   days * 24 * 60 * 60,
 		Expires:  expires,
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 	}
 	w.Header().Set("Set-Cookie", c.String())
 }
 
-func (s *server) clearSessionCookie(w http.ResponseWriter) {
+func (s *server) clearSessionCookie(w http.ResponseWriter, secure bool) {
 	c := &http.Cookie{
 		Name:     cookieName,
 		Value:    "",
@@ -938,7 +938,7 @@ func (s *server) clearSessionCookie(w http.ResponseWriter) {
 		MaxAge:   -1,
 		Expires:  time.Unix(1, 0),
 		HttpOnly: true,
-		Secure:   true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 	}
 	w.Header().Set("Set-Cookie", c.String())
@@ -1279,7 +1279,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "保存失败")
 			return
 		}
-		s.setSessionCookie(w, token, cfg)
+		s.setSessionCookie(w, token, cfg, s.requestUsesHTTPS(r))
 		writeJSON(w, http.StatusOK, cfg)
 	default:
 		w.Header().Set("Allow", "GET, POST")
@@ -1344,7 +1344,7 @@ func (s *server) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 	hash := sha256.Sum256([]byte(token))
 	currentID := hex.EncodeToString(hash[:])[:sessionIDLength]
 	if payload.SessionID == currentID {
-		s.clearSessionCookie(w)
+		s.clearSessionCookie(w, s.requestUsesHTTPS(r))
 	}
 	writeJSON(w, http.StatusOK, apiOK{OK: true})
 }
@@ -1378,6 +1378,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.requireWrite(w, r, true) {
 		return
 	}
+	secureCookie := s.requestUsesHTTPS(r)
 	cfg := s.store.config()
 	if !cfg.PasswordEnabled {
 		writeError(w, http.StatusBadRequest, "访问密码未启用")
@@ -1399,7 +1400,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if s.limiter.challengeRequired(ip, time.Now()) {
+	if secureCookie && s.limiter.challengeRequired(ip, time.Now()) {
 		if payload.Challenge == "" || payload.Proof == "" {
 			s.loginFailedWithChallenge(w, ip, time.Now())
 			return
@@ -1426,7 +1427,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.hashMu.Unlock()
 	s.releaseLoginSlot()
 	if !valid {
-		if s.limiter.recordFailure(ip, time.Now()) {
+		if s.limiter.recordFailure(ip, time.Now()) && secureCookie {
 			s.loginFailedWithChallenge(w, ip, time.Now())
 			return
 		}
@@ -1444,7 +1445,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.limiter.recordSuccess(ip)
-	s.setSessionCookie(w, token, cfg)
+	s.setSessionCookie(w, token, cfg, secureCookie)
 	writeJSON(w, http.StatusOK, apiOK{OK: true})
 }
 
@@ -1509,7 +1510,7 @@ func (s *server) handleLogout(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.clearSessionCookie(w)
+	s.clearSessionCookie(w, s.requestUsesHTTPS(r))
 	writeJSON(w, http.StatusOK, apiOK{OK: true})
 }
 
@@ -1526,7 +1527,7 @@ func (s *server) handleLogoutAll(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "退出失败")
 		return
 	}
-	s.clearSessionCookie(w)
+	s.clearSessionCookie(w, s.requestUsesHTTPS(r))
 	writeJSON(w, http.StatusOK, apiOK{OK: true})
 }
 
@@ -1771,6 +1772,28 @@ func originMatchesAny(origin string, expected []string) bool {
 		}
 	}
 	return false
+}
+
+func originUsesHTTPS(origin string) bool {
+	u, err := url.Parse(strings.TrimSpace(origin))
+	return err == nil && strings.EqualFold(u.Scheme, "https")
+}
+
+func (s *server) requestUsesHTTPS(r *http.Request) bool {
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && originMatchesAny(origin, s.siteOrigins) {
+		return originUsesHTTPS(origin)
+	}
+	if r.TLS != nil {
+		return true
+	}
+
+	remote := remoteIP(r)
+	remoteParsed := net.ParseIP(remote)
+	if !s.trustProxy || remoteParsed == nil || !ipInNetworks(remoteParsed, s.trustedProxyNets) {
+		return false
+	}
+	value := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0])
+	return strings.EqualFold(value, "https")
 }
 
 func remoteIP(r *http.Request) string {

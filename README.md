@@ -15,13 +15,15 @@
 - 登录队列最多容纳 3 个请求，最多 1 个执行、2 个等待，超出后直接返回 `429`。
 - 单个 IP 连续失败 5 次后锁定 15 分钟；从第 3 次失败起要求完成轻量级 PoW 挑战，以提高自动化爆破成本。
 - 多个 IP 累计失败后只会提高全局挑战门槛，不会因为少量失败而全局禁用登录。
-- 会话 token 使用安全随机数生成，持久化时只保存 SHA-256 摘要；Cookie 使用 `HttpOnly`、`Secure` 和 `SameSite=Lax`。
+- 会话 token 使用安全随机数生成，持久化时只保存 SHA-256 摘要；Cookie 使用 `HttpOnly` 和 `SameSite=Lax`，HTTPS 来源额外启用 `Secure`。
 - 所有写接口校验 `Origin` 是否在配置的允许站点列表中，并校验请求方法和请求体大小。
 - 前端使用 DOM API 和 `textContent` 渲染数据，不使用 `innerHTML`；响应带有 CSP、禁止嵌套和内容类型保护。
 - 支持受控代理 IP 解析，默认只信任本机回环代理，避免伪造 `X-Forwarded-For`。
 - 数据文件使用原子写入，数据目录和文件权限限制为仅服务用户可访问。
 
 安全优先不等于零漏洞。公网部署仍应使用 HTTPS 反向代理、限制来源并配置外层限速；登录队列和 PoW 可以保护服务器资源，但不能消除分布式爆破或请求占用。
+
+程序按 `SITE_ORIGINS` 中当前请求的实际协议处理 Cookie：HTTPS 来源使用 `Secure` Cookie，并通过浏览器 Web Crypto 完成登录挑战；HTTP 来源使用非 `Secure` Cookie，并停用无法在非安全上下文运行的 Web Crypto 挑战。HTTP 来源只应在可信局域网中配置，公网来源必须使用 HTTPS。
 
 ## 功能
 
@@ -91,9 +93,9 @@ SITE_ORIGINS=https://nav.example.com,https://backup.example.com
 
 1. 使用 Caddy、Nginx 等反向代理终止 HTTPS，并让应用只监听 `127.0.0.1` 或内网地址。
 2. `SITE_ORIGINS` 必须包含浏览器实际访问的每一个源，不能只配置主域名。
-3. 必须在代理层覆盖 `X-Real-IP` / `X-Forwarded-For`，不要原样透传客户端提供的值。
+3. 必须在代理层覆盖 `X-Real-IP` / `X-Forwarded-For` 和 `X-Forwarded-Proto`，不要原样透传客户端提供的值。
 4. 只有代理来源可信时才设置 `TRUST_PROXY=true`，并让 `TRUSTED_PROXY_CIDRS` 尽量精确。
-5. 不要绕过反向代理直接暴露应用端口。公网使用 `Secure` Cookie，必须通过 HTTPS 登录。
+5. 不要绕过反向代理直接暴露应用端口。公网来源必须使用 HTTPS。
 6. 建议在反向代理层限制登录请求速率和并发连接数，以应对多个 IP 的分布式尝试。
 
 ## 数据与备份

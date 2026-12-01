@@ -478,7 +478,7 @@ func TestCookieAttributesAndMaxAge(t *testing.T) {
 		want int
 	}{{0, defaultSessionDays * 86400}, {1, 86400}, {7, 7 * 86400}, {400, 400 * 86400}, {500, defaultSessionDays * 86400}} {
 		w := httptest.NewRecorder()
-		s.setSessionCookie(w, "opaque-token", Config{SessionTimeoutDays: tc.days})
+		s.setSessionCookie(w, "opaque-token", Config{SessionTimeoutDays: tc.days}, true)
 		cookies := w.Result().Cookies()
 		if len(cookies) != 1 {
 			t.Fatalf("expected one cookie, got %d", len(cookies))
@@ -487,6 +487,54 @@ func TestCookieAttributesAndMaxAge(t *testing.T) {
 		if c.MaxAge != tc.want || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
 			t.Fatalf("cookie attributes incorrect for %d days: %+v", tc.days, c)
 		}
+	}
+
+	w := httptest.NewRecorder()
+	s.setSessionCookie(w, "opaque-token", Config{SessionTimeoutDays: defaultSessionDays}, false)
+	cookies := w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatal("insecure HTTP cookie attributes incorrect")
+	}
+}
+
+func TestRequestUsesHTTPSFromOriginAndTrustedProxy(t *testing.T) {
+	s := &server{siteOrigins: []string{"https://nav.example.com", "http://192.168.1.6:8080"}}
+	req := httptest.NewRequest(http.MethodGet, "http://192.168.1.6:8080/login", nil)
+	if s.requestUsesHTTPS(req) {
+		t.Fatal("plain HTTP request treated as HTTPS")
+	}
+	req.Header.Set("Origin", "https://nav.example.com")
+	if !s.requestUsesHTTPS(req) {
+		t.Fatal("HTTPS Origin not detected")
+	}
+	req.Header.Set("Origin", "http://192.168.1.6:8080")
+	if s.requestUsesHTTPS(req) {
+		t.Fatal("HTTP Origin treated as HTTPS")
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "https://nav.example.com/", nil)
+	req.Header.Set("Origin", "http://attacker.example")
+	if !s.requestUsesHTTPS(req) {
+		t.Fatal("untrusted Origin downgraded an HTTPS request")
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "http://daohang:8080/", nil)
+	req.RemoteAddr = "127.0.0.1:1234"
+	req.Header.Set("X-Forwarded-Proto", "https")
+	trustedNets, err := parseTrustedProxyCIDRs("127.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = &server{
+		trustProxy:       true,
+		trustedProxyNets: trustedNets,
+	}
+	if !s.requestUsesHTTPS(req) {
+		t.Fatal("trusted proxy HTTPS scheme not detected")
+	}
+	req.RemoteAddr = "192.0.2.2:1234"
+	if s.requestUsesHTTPS(req) {
+		t.Fatal("untrusted proxy HTTPS scheme accepted")
 	}
 }
 
@@ -883,5 +931,58 @@ func TestLoginRequiresChallengeAfterThirdFailure(t *testing.T) {
 	good := login(`{"password":"` + password + `","challenge":"` + challenge.token + `","proof":"` + proof + `"}`)
 	if good.Code != http.StatusOK || len(good.Result().Cookies()) != 1 {
 		t.Fatalf("challenge login failed: %d %s", good.Code, good.Body.String())
+	}
+}
+
+func TestInsecureHTTPLoginSkipsChallengeAndAllowsCookie(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(oldWD) }()
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	password := randomSecret(t)
+	const origin = "http://192.168.1.6:8080"
+	s := &server{
+		store: &store{
+			nav: Navigation{Categories: []Category{}},
+			cfg: Config{SessionTimeoutDays: defaultSessionDays, SiteTitle: defaultSiteTitle, PasswordEnabled: true},
+		},
+		password:    testHash(t, password),
+		siteOrigins: []string{origin},
+		sessions:    &sessionStore{sessions: make(map[string]*sessionRecord)},
+		limiter:     &loginLimiter{ips: make(map[string]loginAttempt)},
+	}
+	handler := http.HandlerFunc(s.route)
+	login := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, origin+"/api/login", strings.NewReader(body))
+		req.RemoteAddr = "192.0.2.2:4321"
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+
+	for attempt := 1; attempt <= 3; attempt++ {
+		w := login(`{"password":"wrong"}`)
+		if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), `"challenge"`) {
+			t.Fatalf("attempt %d should fail without an insecure HTTP challenge: %d %s", attempt, w.Code, w.Body.String())
+		}
+	}
+
+	good := login(`{"password":"` + password + `"}`)
+	if good.Code != http.StatusOK {
+		t.Fatalf("insecure HTTP login status = %d: %s", good.Code, good.Body.String())
+	}
+	cookies := good.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatalf("insecure HTTP login cookie attributes incorrect: %+v", cookies)
 	}
 }
