@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>安全设置 · __SITE_TITLE__</title>
+  <link rel="stylesheet" href="/assets/settings.css">
+  <script src="/assets/settings.js" defer></script>
+</head>
+<body class="settings-page">
+  <button class="settings-backdrop" id="settings-backdrop" type="button" aria-label="关闭设置导航" tabindex="-1"></button>
+
+  <aside class="settings-sidebar" id="settings-sidebar" aria-label="设置导航">
+    <div class="settings-sidebar-inner">
+      <div class="settings-sidebar-head">
+        <a class="brand" href="/"><strong>__SITE_TITLE__</strong></a>
+      </div>
+
+      <nav class="settings-nav" aria-label="设置分类">
+        <a class="settings-nav-item" href="/settings" aria-current="page">安全设置</a>
+        <a class="settings-nav-item" href="/settings/site">站点设置</a>
+        <a class="settings-nav-item" href="/settings/devices">登录设备</a>
+      </nav>
+
+      <div class="settings-sidebar-footer">
+        <a class="sidebar-back" href="/">返回导航</a>
+      </div>
+    </div>
+  </aside>
+
+  <header class="settings-topbar">
+    <button class="settings-menu-button" id="settings-menu-button" type="button" aria-controls="settings-sidebar" aria-expanded="true" aria-label="切换设置导航">
+      <span class="menu-icon" aria-hidden="true"></span>
+    </button>
+    <a class="topbar-brand" href="/"><strong>__SITE_TITLE__</strong></a>
+    <strong class="topbar-page">安全设置</strong>
+  </header>
+
+  <main class="settings-main">
+    <section class="settings-panel">
+      <form class="settings-form" id="config-form">
+        <label class="field" for="session-timeout">
+          <span>登录超时（天）</span>
+          <input id="session-timeout" name="session_timeout_days" type="number" min="1" max="400" step="1" inputmode="numeric" required>
+          <small>合法范围为 1 至 400 天，Cookie 与服务端会话使用同一上限。</small>
+        </label>
+        <div class="field field-switch">
+          <span>开启访问密码</span>
+          <label class="switch">
+            <input id="password-enabled" name="password_enabled" type="checkbox">
+            <span class="switch-track"></span>
+          </label>
+          <small>关闭后无需密码即可进入导航页；重新开启后，访问页面需要重新输入密码。</small>
+        </div>
+        <div class="form-actions">
+          <button class="button button-primary" id="save-config-button" type="submit">保存设置</button>
+        </div>
+      </form>
+      <p class="status" id="config-status" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>

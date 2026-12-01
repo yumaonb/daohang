@@ -1,0 +1,28 @@
+# Local secrets and runtime data
+.env
+.env.*
+!.env.example
+data/
+
+# Build and test output
+/daohang
+/nav
+*.exe
+*.exe~
+*.dll
+*.test
+*.out
+coverage.html
+*.log
+*.tmp
+
+# Local tooling
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+go.work
+go.work.sum
+dist/
+build/
+bin/

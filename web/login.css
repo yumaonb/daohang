@@ -1,0 +1,118 @@
+:root {
+  color-scheme: light;
+  font-family: "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  display: grid;
+  min-width: 320px;
+  min-height: 100vh;
+  margin: 0;
+  padding: 24px;
+  place-items: center;
+  color: #142033;
+  background: #f4f7fb;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.login-shell {
+  width: min(340px, 100%);
+}
+
+.login-form {
+  display: grid;
+  gap: 0.9rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+}
+
+.field > span {
+  color: #405168;
+  font-size: 0.82rem;
+  font-weight: 650;
+}
+
+.field input {
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 0.5rem 0.68rem;
+  color: #142033;
+  background: #ffffff;
+  font: inherit;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.field input:hover {
+  border-color: #adbccf;
+}
+
+.field input:focus {
+  border-color: #1859d8;
+  box-shadow: 0 0 0 3px rgba(24, 89, 216, 0.11);
+}
+
+.login-submit {
+  min-height: 42px;
+  border: 1px solid #1859d8;
+  border-radius: 6px;
+  color: #ffffff;
+  background: #1859d8;
+  font: inherit;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.login-submit:hover {
+  border-color: #1248b4;
+  background: #1248b4;
+}
+
+.login-submit:active {
+  transform: translateY(1px);
+}
+
+.login-submit:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.status {
+  min-height: 1.4em;
+  margin: 0;
+  color: #6b7b90;
+  font-size: 0.8rem;
+}
+
+.status:empty {
+  display: none;
+}
+
+.status.error {
+  color: #b42318;
+}
+
+@media (max-width: 480px) {
+  body {
+    padding: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field input,
+  .login-submit {
+    transition: none;
+  }
+}

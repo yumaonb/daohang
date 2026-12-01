@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>__SITE_TITLE__ · 访问验证</title>
+  <link rel="stylesheet" href="/assets/login.css">
+  <script src="/assets/login.js" defer></script>
+</head>
+<body class="login-page">
+  <main class="login-shell">
+    <form class="login-form" id="login-form">
+      <label class="field" for="password">
+        <span>访问密码</span>
+        <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+      </label>
+      <button class="login-submit" id="login-button" type="submit">进入</button>
+      <p class="status" id="status" role="alert" aria-live="polite"></p>
+    </form>
+  </main>
+</body>
+</html>

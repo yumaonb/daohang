@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>站点设置 · __SITE_TITLE__</title>
+  <link rel="stylesheet" href="/assets/settings.css">
+  <script src="/assets/settings.js" defer></script>
+</head>
+<body class="settings-page">
+  <button class="settings-backdrop" id="settings-backdrop" type="button" aria-label="关闭设置导航" tabindex="-1"></button>
+
+  <aside class="settings-sidebar" id="settings-sidebar" aria-label="设置导航">
+    <div class="settings-sidebar-inner">
+      <div class="settings-sidebar-head">
+        <a class="brand" href="/"><strong>__SITE_TITLE__</strong></a>
+      </div>
+
+      <nav class="settings-nav" aria-label="设置分类">
+        <a class="settings-nav-item" href="/settings">安全设置</a>
+        <a class="settings-nav-item" href="/settings/site" aria-current="page">站点设置</a>
+        <a class="settings-nav-item" href="/settings/devices">登录设备</a>
+      </nav>
+
+      <div class="settings-sidebar-footer">
+        <a class="sidebar-back" href="/">返回导航</a>
+      </div>
+    </div>
+  </aside>
+
+  <header class="settings-topbar">
+    <button class="settings-menu-button" id="settings-menu-button" type="button" aria-controls="settings-sidebar" aria-expanded="true" aria-label="切换设置导航">
+      <span class="menu-icon" aria-hidden="true"></span>
+    </button>
+    <a class="topbar-brand" href="/"><strong>__SITE_TITLE__</strong></a>
+    <strong class="topbar-page">站点设置</strong>
+  </header>
+
+  <main class="settings-main">
+    <section class="settings-panel">
+      <form class="settings-form" id="site-form">
+        <label class="field" for="site-title">
+          <span>站点标题</span>
+          <input id="site-title" name="site_title" type="text" maxlength="30" autocomplete="off" required>
+          <small>1–30 个字符，保存后立即更新页面标题。</small>
+        </label>
+        <div class="form-actions">
+          <button class="button button-primary" id="save-site-button" type="submit">保存设置</button>
+        </div>
+      </form>
+      <p class="status" id="site-status" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>

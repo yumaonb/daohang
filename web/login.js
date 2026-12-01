@@ -1,0 +1,171 @@
+(() => {
+  "use strict";
+
+  const form = document.getElementById("login-form");
+  const passwordInput = document.getElementById("password");
+  const button = document.getElementById("login-button");
+  const status = document.getElementById("status");
+  const encoder = new TextEncoder();
+  const proofBatchSize = 1024;
+  const maxDifficulty = 32;
+  let pendingChallenge = null;
+  let busy = false;
+
+  function parseChallenge(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    const token = value.token;
+    const difficulty = value.difficulty;
+    if (
+      typeof token !== "string" ||
+      token.length === 0 ||
+      !Number.isInteger(difficulty) ||
+      difficulty < 0 ||
+      difficulty > 256
+    ) {
+      return null;
+    }
+    return { token, difficulty };
+  }
+
+  function leadingZeroBits(digest) {
+    const bytes = new Uint8Array(digest);
+    let count = 0;
+    for (const byte of bytes) {
+      if (byte === 0) {
+        count += 8;
+        continue;
+      }
+      return count + Math.clz32(byte) - 24;
+    }
+    return count;
+  }
+
+  function yieldToMainThread() {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  async function solveChallenge(challenge) {
+    const subtle = globalThis.crypto && globalThis.crypto.subtle;
+    if (!subtle || typeof subtle.digest !== "function") {
+      throw new Error("当前页面无法完成安全验证，请使用 HTTPS 访问后重试。");
+    }
+    if (challenge.difficulty > maxDifficulty) {
+      throw new Error("安全验证参数异常，请刷新页面后重试。");
+    }
+
+    let nonce = 0n;
+    while (true) {
+      const values = [];
+      const proofs = [];
+      for (let index = 0; index < proofBatchSize; index += 1) {
+        const value = (nonce + BigInt(index)).toString();
+        values.push(value);
+        proofs.push(
+          subtle.digest(
+            "SHA-256",
+            encoder.encode(`${challenge.token}:${value}`)
+          )
+        );
+      }
+      nonce += BigInt(proofBatchSize);
+
+      const digests = await Promise.all(proofs);
+      for (let index = 0; index < digests.length; index += 1) {
+        if (leadingZeroBits(digests[index]) >= challenge.difficulty) {
+          return `${challenge.token}:${values[index]}`;
+        }
+      }
+
+      // Web Crypto is asynchronous, but yielding also prevents large batches
+      // from starving input and rendering work on slower mobile devices.
+      await yieldToMainThread();
+    }
+  }
+
+  async function postLogin(password, proof) {
+    const body = { password };
+    if (proof) {
+      body.challenge = proof.challenge;
+      body.proof = proof.proof;
+    }
+
+    const response = await fetch("/api/login", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json"
+      },
+      body: JSON.stringify(body)
+    });
+
+    if (response.ok) {
+      return { ok: true };
+    }
+
+    let message = "登录失败，请检查密码后重试。";
+    let challenge = null;
+    try {
+      const data = await response.json();
+      if (data && typeof data.error === "string" && data.error) {
+        message = data.error;
+      }
+      challenge = parseChallenge(data && data.challenge);
+    } catch {
+      // 非 JSON 响应沿用默认提示。
+    }
+    return { ok: false, message, challenge };
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) {
+      return;
+    }
+    busy = true;
+    button.disabled = true;
+    status.className = "status";
+    const password = passwordInput.value;
+
+    try {
+      const challenge = pendingChallenge;
+      pendingChallenge = null;
+      let proof = null;
+
+      if (challenge) {
+        status.textContent = "正在完成安全验证…";
+        await yieldToMainThread();
+        proof = {
+          challenge: challenge.token,
+          proof: await solveChallenge(challenge)
+        };
+        status.textContent = "正在验证…";
+      } else {
+        status.textContent = "正在验证…";
+      }
+
+      const result = await postLogin(password, proof);
+      if (result.ok) {
+        pendingChallenge = null;
+        window.location.replace("/");
+        return;
+      }
+
+      if (result.challenge) {
+        pendingChallenge = result.challenge;
+      }
+      throw new Error(result.message);
+    } catch (error) {
+      status.textContent = error.message || "登录失败，请检查密码后重试。";
+      status.className = "status error";
+      // 保持焦点在输入框上，浏览器自带的显示/隐藏密码按钮不会消失。
+      passwordInput.focus();
+    } finally {
+      busy = false;
+      button.disabled = false;
+    }
+  });
+})();

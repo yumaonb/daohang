@@ -1,0 +1,847 @@
+package main
+
+import (
+	"bytes"
+	"compress/gzip"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/crypto/argon2"
+)
+
+func randomSecret(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 24)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func testHash(t *testing.T, password string) *passwordHash {
+	t.Helper()
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		t.Fatal(err)
+	}
+	return &passwordHash{salt: salt, hash: argon2.IDKey([]byte(password), salt, 1, 65536, 4, 32)}
+}
+
+func phcFromHash(ph *passwordHash) string {
+	return "$argon2id$v=19$m=65536,t=1,p=4$" +
+		base64.RawStdEncoding.EncodeToString(ph.salt) + "$" +
+		base64.RawStdEncoding.EncodeToString(ph.hash)
+}
+
+func solveLoginProof(t *testing.T, challenge loginChallenge) string {
+	t.Helper()
+	for nonce := 0; nonce < 1<<20; nonce++ {
+		proof := challenge.token + ":" + strconv.Itoa(nonce)
+		if validLoginProof(challenge, proof) {
+			return proof
+		}
+	}
+	t.Fatal("failed to solve test challenge")
+	return ""
+}
+
+func TestPasswordHashFormatAndVerification(t *testing.T) {
+	password := randomSecret(t)
+	ph := testHash(t, password)
+	encoded := phcFromHash(ph)
+	parsed, err := parsePasswordHash(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !verifyPassword(parsed, password) {
+		t.Fatal("correct password rejected")
+	}
+	if verifyPassword(parsed, password+"x") {
+		t.Fatal("incorrect password accepted")
+	}
+	if _, err := parsePasswordHash("$argon2id$v=19$m=32,t=1,p=4$YWJjZA==$YWJjZA=="); err == nil {
+		t.Fatal("weak parameters accepted")
+	}
+}
+
+func TestSessionTimeoutRevocationAndHashedStorage(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(oldWD) }()
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	store := &sessionStore{sessions: make(map[string]*sessionRecord)}
+	token, err := store.create(base, "192.0.2.10", "Mozilla/5.0 (Windows NT 10.0) Chrome/120.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token == "" {
+		t.Fatal("empty token")
+	}
+	store.mu.RLock()
+	for key := range store.sessions {
+		if key == token {
+			t.Fatal("session store contains the raw token")
+		}
+	}
+	store.mu.RUnlock()
+
+	persistedData, err := os.ReadFile(sessionsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(persistedData, []byte(token)) {
+		t.Fatal("sessions.json contains the raw token")
+	}
+	var persisted []persistedSession
+	if err := json.Unmarshal(persistedData, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	hash := sha256.Sum256([]byte(token))
+	if len(persisted) != 1 || persisted[0].TokenHash != hex.EncodeToString(hash[:]) ||
+		persisted[0].IP != "192.0.2.10" || persisted[0].SessionID != hex.EncodeToString(hash[:])[:sessionIDLength] {
+		t.Fatalf("unexpected persisted session: %+v", persisted)
+	}
+
+	if ok, _, err := store.validate(token, defaultSessionDays, base.Add(30*time.Second)); !ok || err != nil {
+		t.Fatalf("active session rejected: %t %v", ok, err)
+	}
+	persistedData, err = os.ReadFile(sessionsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(persistedData, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if !persisted[0].LastUsed.Equal(base) {
+		t.Fatal("lastUsed was persisted within one minute")
+	}
+
+	renewedAt := base.Add(61 * time.Second)
+	if ok, _, err := store.validate(token, defaultSessionDays, renewedAt); !ok || err != nil {
+		t.Fatalf("session rejected during sliding renewal: %t %v", ok, err)
+	}
+	persistedData, err = os.ReadFile(sessionsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(persistedData, &persisted); err != nil {
+		t.Fatal(err)
+	}
+	if !persisted[0].LastUsed.Equal(renewedAt) {
+		t.Fatal("lastUsed was not persisted after one minute")
+	}
+
+	reloaded, err := newSessionStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := reloaded.validate(token, defaultSessionDays, renewedAt.Add(10000*time.Hour)); ok || err != nil {
+		t.Fatal("expired session accepted after reload")
+	}
+
+	expiryBase := renewedAt.Add(time.Minute)
+	token2, err := store.create(expiryBase, "198.51.100.2", "curl/8.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := store.validate(token2, 1, expiryBase.Add(25*time.Hour)); ok || err != nil {
+		t.Fatal("expired session accepted")
+	}
+
+	token3, err := store.create(expiryBase, "203.0.113.3", "Mozilla/5.0 Safari/605.1.15")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := store.validate(token3, 1, expiryBase.Add(10*time.Hour)); !ok || err != nil {
+		t.Fatal("active session rejected")
+	}
+	if err := store.revoke(token3); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _, err := store.validate(token3, defaultSessionDays, expiryBase.Add(11*time.Hour)); ok || err != nil {
+		t.Fatal("revoked session accepted")
+	}
+}
+
+func TestLoadEnvFile(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(oldWD) }()
+
+	tmp := t.TempDir()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadEnvFile(); err != nil {
+		t.Fatalf("missing .env should be optional: %v", err)
+	}
+	t.Setenv("DAOHANG_ENV_TEST_EXISTING", "process")
+	const fileKey = "DAOHANG_ENV_TEST_FROM_FILE"
+	oldValue, existed := os.LookupEnv(fileKey)
+	if err := os.Unsetenv(fileKey); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if existed {
+			_ = os.Setenv(fileKey, oldValue)
+		} else {
+			_ = os.Unsetenv(fileKey)
+		}
+	})
+	if err := os.WriteFile(".env", []byte(
+		"DAOHANG_ENV_TEST_EXISTING=file\nDAOHANG_ENV_TEST_FROM_FILE=loaded\n",
+	), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := loadEnvFile(); err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("DAOHANG_ENV_TEST_EXISTING"); got != "process" {
+		t.Fatalf(".env overwrote process environment: %q", got)
+	}
+	if got := os.Getenv(fileKey); got != "loaded" {
+		t.Fatalf(".env value was not loaded: %q", got)
+	}
+}
+
+func TestLoginLimiterAndCleanup(t *testing.T) {
+	l := &loginLimiter{ips: make(map[string]loginAttempt)}
+	base := time.Now()
+	for i := 0; i < ipFailureLimit-1; i++ {
+		l.recordFailure("192.0.2.1", base.Add(time.Duration(i)*time.Second))
+	}
+	if l.blocked("192.0.2.1", base.Add(10*time.Second)) {
+		t.Fatal("IP blocked before reaching threshold")
+	}
+	l.recordSuccess("192.0.2.1")
+	if len(l.ips) != 0 {
+		t.Fatal("successful login did not clear failures")
+	}
+	for i := 0; i < ipFailureLimit; i++ {
+		l.recordFailure("192.0.2.1", base.Add(time.Duration(i)*time.Second))
+	}
+	if !l.blocked("192.0.2.1", base.Add(time.Minute)) {
+		t.Fatal("IP not blocked after reaching threshold")
+	}
+	l.mu.Lock()
+	l.cleanupLocked(base.Add(loginLockWindow + 2*time.Minute))
+	if len(l.ips) != 0 {
+		t.Fatal("expired IP entry was not cleaned")
+	}
+	l.mu.Unlock()
+
+	for _, ip := range []string{"198.51.100.1", "198.51.100.2", "203.0.113.4"} {
+		l.recordFailure(ip, base.Add(time.Second))
+	}
+	if l.blocked("203.0.113.9", base.Add(time.Minute)) {
+		t.Fatal("failures from other IPs blocked an unrelated IP")
+	}
+	if !l.challengeRequired("203.0.113.9", base.Add(time.Minute)) {
+		t.Fatal("failures from several IPs did not raise the global challenge threshold")
+	}
+	if l.blocked("203.0.113.9", base.Add(time.Minute)) {
+		t.Fatal("the global challenge threshold must not globally lock logins")
+	}
+	l.recordSuccess("192.0.2.1")
+	if l.challengeRequired("203.0.113.9", base.Add(time.Minute)) {
+		t.Fatal("successful login did not clear the global challenge threshold")
+	}
+}
+
+func TestGlobalFailuresRequireChallengeForFreshIP(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(oldWD) }()
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	s := &server{
+		store: &store{
+			nav: Navigation{Categories: []Category{}},
+			cfg: Config{SessionTimeoutDays: defaultSessionDays, SiteTitle: defaultSiteTitle, PasswordEnabled: true},
+		},
+		password:   &passwordHash{},
+		siteOrigin: "https://nav.example.com",
+		sessions:   &sessionStore{sessions: make(map[string]*sessionRecord)},
+		limiter:    &loginLimiter{ips: make(map[string]loginAttempt)},
+	}
+	for _, ip := range []string{"198.51.100.1", "198.51.100.2", "203.0.113.4"} {
+		s.limiter.recordFailure(ip, now)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "https://nav.example.com/api/login", strings.NewReader(`{"password":"wrong"}`))
+	req.RemoteAddr = "203.0.113.9:4321"
+	req.Header.Set("Origin", "https://nav.example.com")
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.route(w, req)
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"challenge"`) {
+		t.Fatalf("fresh IP was not challenged after global failures: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestLoginQueueAndChallengeProof(t *testing.T) {
+	s := &server{loginSlots: make(chan struct{}, loginQueueSize)}
+	for i := 0; i < loginQueueSize; i++ {
+		if !s.acquireLoginSlot() {
+			t.Fatalf("slot %d should be available", i)
+		}
+	}
+	if s.acquireLoginSlot() {
+		t.Fatal("queue accepted more than one executing and two waiting logins")
+	}
+	for i := 0; i < loginQueueSize; i++ {
+		s.releaseLoginSlot()
+	}
+
+	now := time.Now()
+	challenge := loginChallenge{
+		token:      "test-token",
+		ip:         "192.0.2.1",
+		difficulty: 8,
+		expires:    now.Add(time.Minute),
+	}
+	proof := solveLoginProof(t, challenge)
+	if !validLoginProof(challenge, proof) {
+		t.Fatal("valid proof rejected")
+	}
+	if validLoginProof(challenge, challenge.token+":abc") {
+		t.Fatal("non-numeric nonce accepted")
+	}
+	if validLoginProof(challenge, "wrong:0") {
+		t.Fatal("proof for another challenge accepted")
+	}
+
+	store := newLoginChallengeStore()
+	store.byIP[challenge.ip] = challenge
+	if store.verifyAndConsume("198.51.100.2", challenge.token, proof, now) {
+		t.Fatal("challenge accepted from another IP")
+	}
+	if !store.verifyAndConsume(challenge.ip, challenge.token, proof, now) {
+		t.Fatal("valid challenge rejected")
+	}
+	if store.verifyAndConsume(challenge.ip, challenge.token, proof, now) {
+		t.Fatal("challenge accepted more than once")
+	}
+
+	expired := challenge
+	expired.token = "expired-token"
+	expired.expires = now.Add(-time.Second)
+	store.byIP[expired.ip] = expired
+	expiredProof := solveLoginProof(t, expired)
+	if store.verifyAndConsume(expired.ip, expired.token, expiredProof, now) {
+		t.Fatal("expired challenge accepted")
+	}
+}
+
+func TestLoginChallengeIssueLimits(t *testing.T) {
+	now := time.Now()
+	store := newLoginChallengeStore()
+	first, err := store.issue("192.0.2.1", now)
+	if err != nil || first.Token == "" {
+		t.Fatalf("issue failed: %+v %v", first, err)
+	}
+	second, err := store.issue("192.0.2.1", now.Add(time.Second))
+	if err != nil || second.Token != first.Token {
+		t.Fatal("challenge for an IP was replaced before expiry")
+	}
+	for i := 0; i < maxChallenges-1; i++ {
+		ip := "198.51." + strconv.Itoa(i/256) + "." + strconv.Itoa(i%256)
+		store.byIP[ip] = loginChallenge{token: ip, expires: now.Add(time.Minute)}
+	}
+	full, err := store.issue("203.0.113.9", now)
+	if err != nil || full.Token == "" {
+		t.Fatalf("full challenge store did not issue after eviction: %+v %v", full, err)
+	}
+	if len(store.byIP) != maxChallenges {
+		t.Fatalf("challenge store exceeded its bound: %d", len(store.byIP))
+	}
+	if _, err := store.issue("203.0.113.9", now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("expired challenges were not cleaned: %v", err)
+	}
+}
+
+func TestValidationOriginAndProxyIP(t *testing.T) {
+	valid := Navigation{Categories: []Category{{Name: "工具", Bookmarks: []Bookmark{{Name: "Example", URL: "https://example.com", Icon: "home_1"}}}}}
+	if err := validateNavigation(valid); err != nil {
+		t.Fatalf("valid navigation rejected: %v", err)
+	}
+	for _, bad := range []Navigation{
+		{Categories: []Category{{Name: "", Bookmarks: []Bookmark{}}}},
+		{Categories: []Category{{Name: "x", Bookmarks: []Bookmark{{Name: "x", URL: "javascript:alert(1)"}}}}},
+		{Categories: []Category{{Name: "x", Bookmarks: []Bookmark{{Name: "x", URL: "https://example.com", Icon: "bad icon"}}}}},
+	} {
+		if err := validateNavigation(bad); err == nil {
+			t.Fatal("invalid navigation accepted")
+		}
+	}
+	if err := validateConfig(Config{SessionTimeoutDays: 3651, SiteTitle: "x"}); err == nil {
+		t.Fatal("invalid config accepted")
+	}
+	if err := validateConfig(Config{SessionTimeoutDays: 0, SiteTitle: "x"}); err == nil {
+		t.Fatal("zero session timeout accepted")
+	}
+	if err := validateConfig(Config{SessionTimeoutDays: 30, SiteTitle: "x"}); err != nil {
+		t.Fatalf("valid config rejected: %v", err)
+	}
+	origin, err := normalizeSiteOrigin("https://nav.example.com/")
+	if err != nil || origin != "https://nav.example.com" {
+		t.Fatalf("origin normalization failed: %q %v", origin, err)
+	}
+	if originMatches("", origin) || !originMatches("https://NAV.example.com", origin) || originMatches("http://nav.example.com", origin) {
+		t.Fatal("origin comparison incorrect")
+	}
+
+	trustedNets, err := parseTrustedProxyCIDRs("10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &server{trustProxy: true, trustedProxyNets: trustedNets}
+	req := httptest.NewRequest(http.MethodGet, "https://nav.example.com/", nil)
+	req.RemoteAddr = "192.0.2.10:1234"
+	req.Header.Set("X-Real-IP", "203.0.113.1")
+	req.Header.Set("X-Forwarded-For", "203.0.113.2, 203.0.113.3")
+	if got := s.clientIP(req); got != "192.0.2.10" {
+		t.Fatalf("untrusted proxy header used: %s", got)
+	}
+	req.RemoteAddr = "10.0.0.1:1234"
+	if got := s.clientIP(req); got != "203.0.113.1" {
+		t.Fatalf("X-Real-IP not preferred: %s", got)
+	}
+	req.Header.Del("X-Real-IP")
+	req.Header.Set("X-Forwarded-For", "198.51.100.8, 203.0.113.2, 10.0.0.2")
+	if got := s.clientIP(req); got != "203.0.113.2" {
+		t.Fatalf("X-Forwarded-For chain not resolved from the right: %s", got)
+	}
+}
+
+func TestCookieAttributesAndMaxAge(t *testing.T) {
+	s := &server{}
+	for _, tc := range []struct {
+		days int
+		want int
+	}{{0, defaultSessionDays * 86400}, {1, 86400}, {7, 7 * 86400}, {400, 400 * 86400}, {500, defaultSessionDays * 86400}} {
+		w := httptest.NewRecorder()
+		s.setSessionCookie(w, "opaque-token", Config{SessionTimeoutDays: tc.days})
+		cookies := w.Result().Cookies()
+		if len(cookies) != 1 {
+			t.Fatalf("expected one cookie, got %d", len(cookies))
+		}
+		c := cookies[0]
+		if c.MaxAge != tc.want || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.Path != "/" {
+			t.Fatalf("cookie attributes incorrect for %d days: %+v", tc.days, c)
+		}
+	}
+}
+
+func TestGzipMiddlewareAndSecurityHeaders(t *testing.T) {
+	s := &server{}
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "999")
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "gzip response body")
+	})
+	handler := s.gzipMiddleware(s.withSecurityHeaders(next))
+
+	req := httptest.NewRequest(http.MethodGet, "https://nav.example.com/", nil)
+	req.Header.Set("Accept-Encoding", "br, gzip")
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("gzip status = %d", w.Code)
+	}
+	if w.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(w.Header().Get("Vary"), "Accept-Encoding") {
+		t.Fatal("missing gzip response headers")
+	}
+	if w.Header().Get("Content-Length") != "" {
+		t.Fatal("compressed response retained Content-Length")
+	}
+	if w.Header().Get("Strict-Transport-Security") == "" || w.Header().Get("Content-Security-Policy") == "" {
+		t.Fatal("gzip middleware removed security headers")
+	}
+	reader, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	body, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "gzip response body" {
+		t.Fatalf("unexpected compressed body: %q", body)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "https://nav.example.com/", nil)
+	plain := httptest.NewRecorder()
+	handler.ServeHTTP(plain, req)
+	if plain.Header().Get("Content-Encoding") != "" || !strings.Contains(plain.Header().Get("Vary"), "Accept-Encoding") {
+		t.Fatal("plain response has incorrect negotiation headers")
+	}
+
+	for _, tc := range []struct {
+		header string
+		want   bool
+	}{
+		{"gzip", true},
+		{"br, gzip;q=0.5", true},
+		{"gzip;q=0", false},
+		{"*;q=1", true},
+		{"*;q=0", false},
+		{"br", false},
+		{"gzip;q=2", false},
+	} {
+		if got := acceptsGzip(tc.header); got != tc.want {
+			t.Fatalf("acceptsGzip(%q) = %t, want %t", tc.header, got, tc.want)
+		}
+	}
+}
+
+func TestStaticAssetCacheAndSessionPruning(t *testing.T) {
+	s := &server{}
+	req := httptest.NewRequest(http.MethodGet, "https://nav.example.com/assets/app.css", nil)
+	w := httptest.NewRecorder()
+	s.route(w, req)
+	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != staticAssetCache {
+		t.Fatalf("static asset cache header = %q status=%d", w.Header().Get("Cache-Control"), w.Code)
+	}
+
+	now := time.Now()
+	sessions := make(map[string]*sessionRecord)
+	for i := 0; i < maxSessions+2; i++ {
+		key := strconv.Itoa(i)
+		sessions[key] = &sessionRecord{lastUsed: now.Add(time.Duration(i) * time.Second)}
+	}
+	pruneSessionLimit(sessions)
+	if len(sessions) != maxSessions {
+		t.Fatalf("session limit not applied: %d", len(sessions))
+	}
+	if _, ok := sessions["0"]; ok {
+		t.Fatal("oldest sessions were not pruned")
+	}
+	if _, ok := sessions[strconv.Itoa(maxSessions+1)]; !ok {
+		t.Fatal("newest session was pruned")
+	}
+}
+
+func TestAPIProtectionLoginAndAtomicSaves(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	if err := os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(oldWD) }()
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	password := randomSecret(t)
+	ph := testHash(t, password)
+	origin := "https://nav.example.com"
+	s := &server{
+		store: &store{
+			nav: Navigation{Categories: []Category{}},
+			cfg: Config{SessionTimeoutDays: 7, SiteTitle: defaultSiteTitle, PasswordEnabled: true},
+		},
+		password:   ph,
+		siteOrigin: origin,
+		sessions:   &sessionStore{sessions: make(map[string]*sessionRecord)},
+		limiter:    &loginLimiter{ips: make(map[string]loginAttempt)},
+	}
+	handler := s.gzipMiddleware(s.withSecurityHeaders(http.HandlerFunc(s.route)))
+
+	login := func(originValue, contentType, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, origin+"/api/login", strings.NewReader(body))
+		req.RemoteAddr = "192.0.2.55:4321"
+		if originValue != "" {
+			req.Header.Set("Origin", originValue)
+		}
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+
+	if got := login("", "application/json", `{"password":"x"}`); got.Code != http.StatusForbidden {
+		t.Fatalf("missing Origin status = %d", got.Code)
+	}
+	if got := login(origin, "", `{"password":"x"}`); got.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("missing Content-Type status = %d", got.Code)
+	}
+	bad := login(origin, "application/json", `{"password":"wrong"}`)
+	if bad.Code != http.StatusUnauthorized || strings.TrimSpace(bad.Body.String()) != `{"error":"登录失败"}` {
+		t.Fatalf("non-uniform login failure: %d %s", bad.Code, bad.Body.String())
+	}
+
+	good := login(origin, "application/json", `{"password":"`+password+`"}`)
+	if good.Code != http.StatusOK {
+		t.Fatalf("login status = %d: %s", good.Code, good.Body.String())
+	}
+	cookies := good.Result().Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatal("login cookie missing security attributes")
+	}
+	sessionCookie := cookies[0]
+
+	req := httptest.NewRequest(http.MethodGet, origin+"/api/data", nil)
+	req.AddCookie(sessionCookie)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("authenticated data status = %d", w.Code)
+	}
+	if w.Header().Get("Strict-Transport-Security") == "" || w.Header().Get("Content-Security-Policy") == "" {
+		t.Fatal("security headers missing")
+	}
+
+	req = httptest.NewRequest(http.MethodGet, origin+"/api/sessions", nil)
+	req.AddCookie(sessionCookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("session list status = %d: %s", w.Code, w.Body.String())
+	}
+	var listed []sessionInfo
+	if err := json.Unmarshal(w.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || !listed[0].IsCurrent || listed[0].IP != "192.0.2.55" ||
+		listed[0].SessionID == "" || listed[0].LastUsed == "" {
+		t.Fatalf("unexpected session list: %+v", listed)
+	}
+	if strings.Contains(w.Body.String(), "token_hash") || strings.Contains(w.Body.String(), sessionCookie.Value) {
+		t.Fatal("session list leaked token material")
+	}
+
+	secondaryToken, err := s.sessions.create(time.Now().Add(time.Second), "203.0.113.8", "Mozilla/5.0 Firefox/120.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondaryHash := sha256.Sum256([]byte(secondaryToken))
+	secondaryID := hex.EncodeToString(secondaryHash[:])[:sessionIDLength]
+
+	req = httptest.NewRequest(http.MethodPost, origin+"/api/sessions/revoke", strings.NewReader(`{"session_id":"`+secondaryID+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(sessionCookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("session revoke without Origin status = %d", w.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, origin+"/api/sessions/revoke", strings.NewReader(`{"session_id":"`+secondaryID+`"}`))
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(sessionCookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("session revoke status = %d: %s", w.Code, w.Body.String())
+	}
+	if ok, _, err := s.sessions.validate(secondaryToken, 0, time.Now().Add(2*time.Second)); ok || err != nil {
+		t.Fatal("revoked secondary session still valid")
+	}
+
+	configBody := `{"session_timeout_days":30}`
+	req = httptest.NewRequest(http.MethodPost, origin+"/api/config", strings.NewReader(configBody))
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(sessionCookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || s.store.config().SessionTimeoutDays != 30 {
+		t.Fatalf("config save failed: %d %s", w.Code, w.Body.String())
+	}
+
+	navBody := `{"categories":[{"name":"工具","bookmarks":[{"name":"Example","url":"https://example.com","icon":"home"}]}]}`
+	req = httptest.NewRequest(http.MethodPost, origin+"/api/save", strings.NewReader(navBody))
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(sessionCookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("navigation save failed: %d %s", w.Code, w.Body.String())
+	}
+	for _, name := range []string{navigationPath, navigationJSPath, configPath, sessionsPath} {
+		if _, err := os.Stat(name); err != nil {
+			t.Fatalf("expected %s: %v", name, err)
+		}
+	}
+	js, err := os.ReadFile(navigationJSPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(js, []byte("window.NAV_DATA = ")) || !bytes.HasSuffix(js, []byte(";\n")) {
+		t.Fatalf("unexpected navigation.js: %s", js)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, origin+"/api/logout", nil)
+	req.Header.Set("Origin", origin)
+	req.AddCookie(sessionCookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("logout status = %d", w.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, origin+"/api/data", nil)
+	req.AddCookie(sessionCookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked session accepted: %d", w.Code)
+	}
+
+	var decoded Navigation
+	navFile, err := os.ReadFile(navigationPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(navFile, &decoded); err != nil || len(decoded.Categories) != 1 {
+		t.Fatalf("navigation JSON invalid: %v", err)
+	}
+
+	goodAgain := login(origin, "application/json", `{"password":"`+password+`"}`)
+	if goodAgain.Code != http.StatusOK {
+		t.Fatalf("second login status = %d", goodAgain.Code)
+	}
+	cookies = goodAgain.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatal("second login cookie missing")
+	}
+	sessionCookie = cookies[0]
+	req = httptest.NewRequest(http.MethodGet, origin+"/api/sessions", nil)
+	req.AddCookie(sessionCookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	var currentList []sessionInfo
+	if err := json.Unmarshal(w.Body.Bytes(), &currentList); err != nil || len(currentList) != 1 || !currentList[0].IsCurrent {
+		t.Fatalf("current session lookup failed: %v %+v", err, currentList)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, origin+"/api/sessions/revoke", strings.NewReader(`{"session_id":"`+currentList[0].SessionID+`"}`))
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(sessionCookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("revoke current session status = %d: %s", w.Code, w.Body.String())
+	}
+	cookies = w.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].MaxAge >= 0 {
+		t.Fatal("current session revocation did not clear cookie")
+	}
+	req = httptest.NewRequest(http.MethodGet, origin+"/api/data", nil)
+	req.AddCookie(sessionCookie)
+	w = httptest.NewRecorder()
+	handler.ServeHTTP(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked current session accepted: %d", w.Code)
+	}
+}
+
+func TestLoginRequiresChallengeAfterThirdFailure(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(oldWD) }()
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	password := randomSecret(t)
+	s := &server{
+		store: &store{
+			nav: Navigation{Categories: []Category{}},
+			cfg: Config{SessionTimeoutDays: defaultSessionDays, SiteTitle: defaultSiteTitle, PasswordEnabled: true},
+		},
+		password:   testHash(t, password),
+		siteOrigin: "https://nav.example.com",
+		sessions:   &sessionStore{sessions: make(map[string]*sessionRecord)},
+		limiter:    &loginLimiter{ips: make(map[string]loginAttempt)},
+	}
+	handler := http.HandlerFunc(s.route)
+	login := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "https://nav.example.com/api/login", strings.NewReader(body))
+		req.RemoteAddr = "192.0.2.55:4321"
+		req.Header.Set("Origin", "https://nav.example.com")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		w := login(`{"password":"wrong"}`)
+		if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), `"challenge"`) {
+			t.Fatalf("attempt %d should fail without a challenge: %d %s", attempt, w.Code, w.Body.String())
+		}
+	}
+	w := login(`{"password":"wrong"}`)
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), `"challenge"`) {
+		t.Fatalf("third failure did not issue a challenge: %d %s", w.Code, w.Body.String())
+	}
+
+	var payload struct {
+		Challenge loginChallengeResponse `json:"challenge"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	challenge := loginChallenge{
+		token:      payload.Challenge.Token,
+		ip:         "192.0.2.55",
+		difficulty: 8,
+		expires:    time.Now().Add(time.Minute),
+	}
+	store := s.challengeStore()
+	store.mu.Lock()
+	store.byIP[challenge.ip] = challenge
+	store.mu.Unlock()
+	proof := solveLoginProof(t, challenge)
+
+	good := login(`{"password":"` + password + `","challenge":"` + challenge.token + `","proof":"` + proof + `"}`)
+	if good.Code != http.StatusOK || len(good.Result().Cookies()) != 1 {
+		t.Fatalf("challenge login failed: %d %s", good.Code, good.Body.String())
+	}
+}

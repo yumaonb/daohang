@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>登录设备 · __SITE_TITLE__</title>
+  <link rel="stylesheet" href="/assets/settings.css">
+  <script src="/assets/settings.js" defer></script>
+</head>
+<body class="settings-page">
+  <button class="settings-backdrop" id="settings-backdrop" type="button" aria-label="关闭设置导航" tabindex="-1"></button>
+
+  <aside class="settings-sidebar" id="settings-sidebar" aria-label="设置导航">
+    <div class="settings-sidebar-inner">
+      <div class="settings-sidebar-head">
+        <a class="brand" href="/"><strong>__SITE_TITLE__</strong></a>
+      </div>
+
+      <nav class="settings-nav" aria-label="设置分类">
+        <a class="settings-nav-item" href="/settings">安全设置</a>
+        <a class="settings-nav-item" href="/settings/site">站点设置</a>
+        <a class="settings-nav-item" href="/settings/devices" aria-current="page">登录设备</a>
+      </nav>
+
+      <div class="settings-sidebar-footer">
+        <a class="sidebar-back" href="/">返回导航</a>
+      </div>
+    </div>
+  </aside>
+
+  <header class="settings-topbar">
+    <button class="settings-menu-button" id="settings-menu-button" type="button" aria-controls="settings-sidebar" aria-expanded="true" aria-label="切换设置导航">
+      <span class="menu-icon" aria-hidden="true"></span>
+    </button>
+    <a class="topbar-brand" href="/"><strong>__SITE_TITLE__</strong></a>
+    <strong class="topbar-page">登录设备</strong>
+  </header>
+
+  <main class="settings-main">
+    <section class="settings-panel">
+      <div class="settings-panel-head device-panel-head">
+        <div>
+          <p>设备名称可点击查看完整信息。</p>
+        </div>
+        <div class="settings-toolbar">
+          <button class="button button-secondary" id="refresh-sessions-button" type="button">刷新</button>
+          <button class="button button-danger" id="logout-all-button" type="button">全部下线</button>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table class="session-table">
+          <thead>
+            <tr>
+              <th scope="col">设备</th>
+              <th scope="col">IP 地址</th>
+              <th scope="col">最后活跃时间</th>
+              <th scope="col">操作</th>
+            </tr>
+          </thead>
+          <tbody id="sessions-body">
+            <tr>
+              <td colspan="4" class="table-empty">正在加载设备…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="status" id="sessions-status" role="status"></p>
+    </section>
+  </main>
+
+  <div class="right-drawer" id="session-drawer" aria-hidden="true">
+    <button class="drawer-mask" id="drawer-mask" type="button" aria-label="关闭设备信息" tabindex="-1"></button>
+    <section class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <header class="drawer-header">
+        <h2 class="drawer-title" id="drawer-title">设备信息</h2>
+        <button class="button button-ghost button-small" id="drawer-close" type="button">关闭</button>
+      </header>
+      <div class="drawer-body" id="drawer-body"></div>
+      <footer class="drawer-footer" id="drawer-footer" hidden>
+        <button class="button button-danger" id="drawer-action" type="button">确认下线</button>
+      </footer>
+    </section>
+  </div>
+</body>
+</html>
