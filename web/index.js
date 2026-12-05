@@ -10,7 +10,12 @@
     searchForm: document.getElementById("search-form"),
     searchEngine: document.getElementById("search-engine"),
     searchSubmit: document.getElementById("search-submit"),
-    editButton: document.getElementById("edit-mode-button")
+    editButton: document.getElementById("edit-mode-button"),
+    categoryMenu: document.getElementById("category-menu-button"),
+    categorySidebar: document.getElementById("category-sidebar"),
+    categorySidebarBackdrop: document.getElementById("category-sidebar-backdrop"),
+    categoryNav: document.getElementById("category-nav"),
+    backToTop: document.getElementById("back-to-top")
   };
 
   const state = {
@@ -162,6 +167,67 @@
     syncSearchAction();
   }
 
+  function setSidebarOpen(open, restoreFocus) {
+    elements.categorySidebar.hidden = !open;
+    elements.categorySidebarBackdrop.hidden = !open;
+    elements.categoryMenu.setAttribute("aria-expanded", open ? "true" : "false");
+    elements.categoryMenu.setAttribute("aria-label", open ? "关闭分类导航" : "打开分类导航");
+    elements.categoryMenu.title = open ? "关闭分类导航" : "分类导航";
+    document.body.classList.toggle("has-sidebar-open", open);
+
+    if (open) {
+      requestAnimationFrame(() => {
+        elements.categoryNav.focus({ preventScroll: true });
+      });
+    } else if (restoreFocus) {
+      elements.categoryMenu.focus({ preventScroll: true });
+    }
+  }
+
+  function buildCategoryNavigation() {
+    elements.categoryNav.replaceChildren();
+    if (state.saved.categories.length === 0) {
+      elements.categoryNav.append(element("p", "category-nav-empty", "还没有分类"));
+      return;
+    }
+
+    const fragment = document.createDocumentFragment();
+    state.saved.categories.forEach((category, index) => {
+      const button = element("button", "category-nav-link");
+      button.type = "button";
+      const name = element("span", "category-nav-name", category.name || "未命名分类");
+      button.append(name);
+      button.addEventListener("click", () => {
+        setSidebarOpen(false, false);
+        jumpToCategory(index);
+      });
+      fragment.append(button);
+    });
+    elements.categoryNav.append(fragment);
+  }
+
+  function jumpToCategory(index, attempt) {
+    const sections = Array.from(elements.categories.querySelectorAll(":scope > .category"))
+      .filter((section) => !section.classList.contains("drag-placeholder"));
+    const section = sections[index];
+    if (!section) {
+      if ((attempt || 0) < 60) {
+        requestAnimationFrame(() => jumpToCategory(index, (attempt || 0) + 1));
+      }
+      return;
+    }
+
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    section.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "start"
+    });
+  }
+
+  function updateBackToTop() {
+    elements.backToTop.hidden = window.scrollY <= 320;
+  }
+
   function cancelReadOnlyRender() {
     if (state.renderHandle) {
       if (state.renderHandleKind === "idle" && window.cancelIdleCallback) {
@@ -177,8 +243,9 @@
     state.renderProgress = null;
   }
 
-  function createReadOnlyCategory(category) {
+  function createReadOnlyCategory(category, index) {
     const section = element("section", "category");
+    section.id = "category-" + (index + 1);
     const head = element("div", "category-head");
     const categoryName = element("h2", "", category.name || "未命名分类");
     const categoryCount = element("span", "category-count", category.bookmarks.length + " 个站点");
@@ -204,8 +271,6 @@
     const card = element(meta.safeURL ? "a" : "div", "bookmark");
     if (meta.safeURL) {
       card.href = meta.safeURL;
-      card.target = "_blank";
-      card.rel = "noopener noreferrer";
     } else {
       card.classList.add("is-disabled");
       card.title = "站点地址无效";
@@ -236,7 +301,7 @@
     while (job.categoryIndex < job.categories.length) {
       const category = job.categories[job.categoryIndex];
       if (!job.currentCategory) {
-        job.currentCategory = createReadOnlyCategory(category);
+        job.currentCategory = createReadOnlyCategory(category, job.categoryIndex);
         categoriesAdded += 1;
       }
 
@@ -312,6 +377,7 @@
 
   function renderReadOnly() {
     cancelReadOnlyRender();
+    buildCategoryNavigation();
     const sourceCategories = state.saved.categories;
     elements.meta.hidden = true;
     elements.categories.replaceChildren();
@@ -360,7 +426,7 @@
 
     const style = document.createElement("link");
     style.rel = "stylesheet";
-    style.href = "/assets/edit.css";
+    style.href = "/assets/edit.css?v=20261205-2";
 
     const stylePromise = new Promise((resolve, reject) => {
       style.addEventListener("load", resolve, { once: true });
@@ -370,7 +436,7 @@
 
     const scriptPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = "/assets/edit.js";
+      script.src = "/assets/edit.js?v=20261205-2";
       script.async = true;
       script.addEventListener("load", resolve, { once: true });
       script.addEventListener("error", () => reject(new Error("编辑模式加载失败")), { once: true });
@@ -468,8 +534,27 @@
       return;
     }
     const endpoint = selectedSearchEngine().endpoint;
-    window.open(endpoint + encodeURIComponent(query), "_blank", "noopener,noreferrer");
+    window.location.assign(endpoint + encodeURIComponent(query));
   });
+  elements.categoryMenu.addEventListener("click", () => {
+    setSidebarOpen(elements.categorySidebar.hidden, true);
+  });
+  elements.categorySidebarBackdrop.addEventListener("click", () => {
+    setSidebarOpen(false, true);
+  });
+  elements.backToTop.addEventListener("click", () => {
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({
+      top: 0,
+      behavior: reduceMotion ? "auto" : "smooth"
+    });
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !elements.categorySidebar.hidden) {
+      setSidebarOpen(false, true);
+    }
+  });
+  window.addEventListener("scroll", updateBackToTop, { passive: true });
   elements.editButton.addEventListener("click", startEditing);
   elements.logout.addEventListener("click", async () => {
     if (isDirty() && !window.confirm("还有未保存的导航更改，确定退出吗？")) return;
@@ -526,5 +611,6 @@
 
   restoreSearchEngine();
   syncChrome();
+  updateBackToTop();
   load();
 })();

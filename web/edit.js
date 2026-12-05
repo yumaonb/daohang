@@ -34,6 +34,10 @@
       "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2",
       "M10 11v6",
       "M14 11v6"
+    ],
+    close: [
+      "M18 6 6 18",
+      "m6 6 12 12"
     ]
   });
 
@@ -48,7 +52,13 @@
   let saveButton = null;
   let addCategoryButton = null;
   let editorEmpty = null;
-  let generatedId = 0;
+  let linkDialog = null;
+  let linkDialogForm = null;
+  let linkDialogInput = null;
+  let linkDialogName = null;
+  let linkDialogBookmark = null;
+  let linkDialogTrigger = null;
+  let linkDialogOriginalURL = "";
 
   let categoryNodes;
   let bookmarkNodes;
@@ -122,6 +132,17 @@
   }
 
   function removeControls() {
+    if (linkDialog) {
+      if (linkDialog.open) linkDialog.close();
+      linkDialog.remove();
+      linkDialog = null;
+      linkDialogForm = null;
+      linkDialogInput = null;
+      linkDialogName = null;
+      linkDialogBookmark = null;
+      linkDialogTrigger = null;
+      linkDialogOriginalURL = "";
+    }
     if (!editorToolbar) return;
     editorToolbar.remove();
     editorToolbar = null;
@@ -192,6 +213,103 @@
     });
   }
 
+  function installLinkDialog() {
+    if (linkDialog) return;
+
+    linkDialog = element("dialog", "link-dialog");
+    linkDialog.id = "bookmark-link-dialog";
+    linkDialog.setAttribute("aria-labelledby", "link-dialog-title");
+    linkDialogForm = element("form", "link-dialog-form");
+    linkDialogForm.noValidate = true;
+
+    const header = element("div", "link-dialog-header");
+    const heading = element("div", "link-dialog-heading");
+    const title = element("h2", "link-dialog-title", "编辑链接");
+    title.id = "link-dialog-title";
+    linkDialogName = element("p", "link-dialog-name");
+    heading.append(title, linkDialogName);
+
+    const closeButton = iconButton("close", "关闭", "link-dialog-close", () => {
+      closeLinkDialog(false);
+    });
+    header.append(heading, closeButton);
+
+    const field = element("label", "link-dialog-field");
+    const fieldLabel = element("span", "link-dialog-label", "链接地址");
+    linkDialogInput = document.createElement("input");
+    linkDialogInput.type = "url";
+    linkDialogInput.className = "link-dialog-input";
+    linkDialogInput.maxLength = 2048;
+    linkDialogInput.placeholder = "https://example.com";
+    linkDialogInput.autocomplete = "url";
+    linkDialogInput.spellcheck = false;
+    linkDialogInput.setAttribute("aria-label", "链接地址");
+    field.append(fieldLabel, linkDialogInput);
+
+    const hint = element("p", "link-dialog-hint", "请输入以 http:// 或 https:// 开头的完整地址。");
+    const footer = element("div", "link-dialog-actions");
+    const cancelButton = actionButton("取消", "button-ghost", () => {
+      closeLinkDialog(false);
+    });
+    const doneButton = actionButton("完成", "button-primary", () => {
+      closeLinkDialog(true);
+    });
+    footer.append(cancelButton, doneButton);
+
+    linkDialogForm.append(header, field, hint, footer);
+    linkDialog.append(linkDialogForm);
+    document.body.append(linkDialog);
+
+    linkDialogInput.addEventListener("input", () => {
+      if (!linkDialogBookmark) return;
+      linkDialogBookmark.url = linkDialogInput.value;
+      updateChrome();
+    });
+    linkDialogForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      closeLinkDialog(true);
+    });
+    linkDialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      closeLinkDialog(false);
+    });
+    linkDialog.addEventListener("click", (event) => {
+      if (event.target !== linkDialog) return;
+      const rect = linkDialog.getBoundingClientRect();
+      const outside = event.clientX < rect.left || event.clientX > rect.right ||
+        event.clientY < rect.top || event.clientY > rect.bottom;
+      if (outside) closeLinkDialog(false);
+    });
+    linkDialog.addEventListener("close", () => {
+      const trigger = linkDialogTrigger;
+      linkDialogBookmark = null;
+      linkDialogTrigger = null;
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+    });
+  }
+
+  function openLinkDialog(bookmark, trigger) {
+    installLinkDialog();
+    if (linkDialog.open) closeLinkDialog(true);
+
+    linkDialogBookmark = bookmark;
+    linkDialogTrigger = trigger;
+    linkDialogOriginalURL = bookmark.url;
+    linkDialogName.textContent = bookmark.name || "未命名站点";
+    linkDialogInput.value = bookmark.url;
+    linkDialog.showModal();
+    focusInput(linkDialogInput);
+  }
+
+  function closeLinkDialog(commit) {
+    if (!linkDialog?.open) return;
+    if (!commit && linkDialogBookmark) {
+      linkDialogBookmark.url = linkDialogOriginalURL;
+      updateChrome();
+    }
+    linkDialog.close();
+  }
+
   function updateEditorEmptyState() {
     if (draft.categories.length > 0) {
       editorEmpty?.remove();
@@ -258,25 +376,18 @@
     bookmarkURL.className = "bookmark-url-input";
     copy.append(bookmarkName, bookmarkDescription);
 
-    const urlPanel = element("label", "bookmark-url-panel");
-    const urlPanelId = "bookmark-url-editor-" + (++generatedId);
-    urlPanel.id = urlPanelId;
-    urlPanel.hidden = true;
-    urlPanel.append(
-      element("span", "bookmark-url-label", "链接地址"),
-      bookmarkURL
-    );
-
     const actions = element("div", "bookmark-edit-actions");
     const linkButton = iconButton("link", "编辑链接", "bookmark-link", () => {
-      const open = urlPanel.hidden;
-      urlPanel.hidden = !open;
-      linkButton.setAttribute("aria-expanded", open ? "true" : "false");
-      card.classList.toggle("is-url-editing", open);
-      if (open) focusInput(bookmarkURL);
+      openLinkDialog(bookmark, linkButton);
     });
-    linkButton.setAttribute("aria-expanded", "false");
-    linkButton.setAttribute("aria-controls", urlPanelId);
+    linkButton.setAttribute("aria-haspopup", "dialog");
+    linkButton.setAttribute("aria-controls", "bookmark-link-dialog");
+    linkButton.addEventListener("pointerdown", (event) => {
+      event.stopPropagation();
+    });
+    linkButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+    });
     const deleteButton = iconButton("trash", "删除书签", "bookmark-delete", () => {
       const bookmarkIndex = category.bookmarks.indexOf(bookmark);
       if (bookmarkIndex < 0) return;
@@ -288,14 +399,7 @@
       updateChrome();
     });
     actions.append(linkButton, deleteButton);
-    card.append(dragHandle("拖动书签排序"), copy, actions, urlPanel);
-    bookmarkURL.addEventListener("keydown", (event) => {
-      if (event.key !== "Escape") return;
-      urlPanel.hidden = true;
-      linkButton.setAttribute("aria-expanded", "false");
-      card.classList.remove("is-url-editing");
-      linkButton.focus({ preventScroll: true });
-    });
+    card.append(dragHandle("拖动书签排序"), copy, actions);
     installDirectDrag(card, "bookmark", category, bookmark);
     bookmarkNodes.set(bookmark, card);
     nodeBookmarks.set(card, bookmark);

@@ -5,18 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>__SITE_TITLE__</title>
-  <link rel="stylesheet" href="/assets/app.css">
-  <script src="/assets/index.js" defer></script>
+  <link rel="stylesheet" href="/assets/app.css?v=20261205-5">
+  <script src="/assets/index.js?v=20261205-2" defer></script>
 </head>
 <body class="app-page">
   <header class="app-header">
     <div class="header-inner">
+      <div class="header-start">
+        <button class="category-menu-trigger" id="category-menu-button" type="button" title="分类导航" aria-label="打开分类导航" aria-controls="category-sidebar" aria-expanded="false">
+          <svg class="header-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 6h16"></path>
+            <path d="M4 12h16"></path>
+            <path d="M4 18h16"></path>
+          </svg>
+        </button>
+      </div>
       <nav class="header-actions" aria-label="页面操作">
         <a class="header-link" href="/settings">设置</a>
         <button class="button button-ghost" id="logout-button" type="button">退出登录</button>
       </nav>
     </div>
   </header>
+
+  <button class="sidebar-backdrop" id="category-sidebar-backdrop" type="button" aria-label="关闭分类导航" tabindex="-1" hidden></button>
+  <aside class="category-sidebar" id="category-sidebar" aria-label="分类导航" hidden>
+    <nav class="category-nav" id="category-nav" aria-label="分类列表" tabindex="-1"></nav>
+  </aside>
 
   <main class="workspace">
     <section class="page-intro">
@@ -65,5 +79,11 @@
     <p class="status" id="status" role="status"></p>
     <section class="categories" id="categories" aria-label="导航分类"></section>
   </main>
+
+  <button class="back-to-top" id="back-to-top" type="button" title="返回顶部" aria-label="返回顶部" hidden>
+    <svg class="header-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="m18 15-6-6-6 6"></path>
+    </svg>
+  </button>
 </body>
 </html>

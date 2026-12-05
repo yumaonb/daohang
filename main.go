@@ -69,7 +69,7 @@ const (
 	challengeDifficulty = 16
 	challengeTTL        = 2 * time.Minute
 	maxChallenges       = 128
-	staticAssetCache    = "public, max-age=3600"
+	staticAssetCache    = "no-store"
 )
 
 //go:embed web/*
