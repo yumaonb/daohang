@@ -8,20 +8,47 @@
 
   const elements = {
     categories: document.getElementById("categories"),
-    meta: document.getElementById("hero-meta"),
-    controls: document.getElementById("view-controls")
+    meta: document.getElementById("hero-meta")
   };
+
+  const ICON_PATHS = Object.freeze({
+    link: [
+      "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71",
+      "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"
+    ],
+    plus: [
+      "M5 12h14",
+      "M12 5v14"
+    ],
+    grip: [
+      "M9 5h.01",
+      "M15 5h.01",
+      "M9 12h.01",
+      "M15 12h.01",
+      "M9 19h.01",
+      "M15 19h.01"
+    ],
+    trash: [
+      "M3 6h18",
+      "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6",
+      "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2",
+      "M10 11v6",
+      "M14 11v6"
+    ]
+  });
 
   const flipAnimations = new WeakMap();
 
   let draft = null;
   let busy = false;
   let drag = null;
-  let editControls = null;
+  let editorToolbar = null;
+  let toolbarStatus = null;
   let cancelButton = null;
   let saveButton = null;
   let addCategoryButton = null;
   let editorEmpty = null;
+  let generatedId = 0;
 
   let categoryNodes;
   let bookmarkNodes;
@@ -48,38 +75,90 @@
     categoryContexts = new WeakMap();
   }
 
+  function iconSvg(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    svg.classList.add("editor-icon");
+    for (const pathData of ICON_PATHS[name] || []) {
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", pathData);
+      svg.append(path);
+    }
+    return svg;
+  }
+
+  function iconButton(icon, label, className, handler) {
+    const button = element("button", "icon-button " + className);
+    button.type = "button";
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.append(iconSvg(icon));
+    button.addEventListener("click", handler);
+    return button;
+  }
+
+  function labeledIconButton(icon, label, className, handler) {
+    const button = actionButton("", className, handler);
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.append(iconSvg(icon), element("span", "button-label", label));
+    return button;
+  }
+
   function installControls() {
-    if (editControls) return;
-    editControls = element("div", "edit-inline-actions");
+    if (editorToolbar) return;
+    editorToolbar = element("div", "editor-toolbar");
+    editorToolbar.setAttribute("role", "region");
+    editorToolbar.setAttribute("aria-label", "编辑导航");
+    toolbarStatus = element("span", "editor-toolbar-status", "编辑模式 · 实时预览");
+    const actions = element("div", "editor-toolbar-actions");
+    addCategoryButton = labeledIconButton("plus", "添加分类", "button-secondary", addCategory);
     cancelButton = actionButton("取消", "button-ghost", cancelEditing);
-    saveButton = actionButton("保存更改", "button-primary", saveEditing);
-    editControls.append(cancelButton, saveButton);
-    elements.controls.append(editControls);
+    saveButton = actionButton("保存", "button-primary", saveEditing);
+    actions.append(addCategoryButton, cancelButton, saveButton);
+    editorToolbar.append(toolbarStatus, actions);
+    document.body.append(editorToolbar);
   }
 
   function removeControls() {
-    if (!editControls) return;
-    editControls.remove();
-    editControls = null;
+    if (!editorToolbar) return;
+    editorToolbar.remove();
+    editorToolbar = null;
+    toolbarStatus = null;
     cancelButton = null;
     saveButton = null;
+    addCategoryButton = null;
   }
 
   function updateChrome() {
     if (!draft || !saveButton) return;
     const changed = dirty();
-    elements.meta.textContent = changed
-      ? "编辑模式 · 更改尚未保存"
-      : "编辑模式 · 拖动调整顺序";
+    toolbarStatus.textContent = changed
+      ? "实时预览 · 尚未保存"
+      : "编辑模式 · 实时预览";
+    editorToolbar.classList.toggle("has-unsaved-changes", changed);
     saveButton.disabled = busy || !changed;
     cancelButton.disabled = busy;
-    document.body.classList.toggle("has-unsaved-changes", changed);
     app.updateBeforeUnload();
   }
 
   function inlineInput(value, options) {
     const input = document.createElement("input");
     input.type = options.type || "text";
+    input.value = value || "";
+    input.maxLength = options.maxLength || 2048;
+    input.placeholder = options.placeholder || "";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.setAttribute("aria-label", options.label);
+    input.addEventListener("input", options.onInput);
+    return input;
+  }
+
+  function inlineTextarea(value, options) {
+    const input = document.createElement("textarea");
+    input.rows = options.rows || 2;
     input.value = value || "";
     input.maxLength = options.maxLength || 2048;
     input.placeholder = options.placeholder || "";
@@ -97,6 +176,15 @@
     return button;
   }
 
+  function dragHandle(label) {
+    const handle = element("button", "drag-handle");
+    handle.type = "button";
+    handle.title = label;
+    handle.setAttribute("aria-label", label);
+    handle.append(iconSvg("grip"));
+    return handle;
+  }
+
   function focusInput(input) {
     requestAnimationFrame(() => {
       input.focus({ preventScroll: true });
@@ -111,10 +199,10 @@
       return;
     }
     if (!editorEmpty) {
-      editorEmpty = element("div", "empty", "还没有分类。点击下方“添加分类”开始添加。");
+      editorEmpty = element("div", "empty", "还没有分类");
     }
     if (editorEmpty.parentNode !== elements.categories) {
-      elements.categories.insertBefore(editorEmpty, addCategoryButton);
+      elements.categories.append(editorEmpty);
     }
   }
 
@@ -122,6 +210,7 @@
     const context = categoryContexts.get(category);
     if (!context) return;
     context.addBookmark.disabled = busy || category.bookmarks.length >= 200;
+    context.empty.hidden = category.bookmarks.length > 0;
   }
 
   function updateStructureControls() {
@@ -138,7 +227,7 @@
     const bookmarkName = inlineInput(bookmark.name, {
       maxLength: 100,
       label: "书签名称",
-      placeholder: "名称",
+      placeholder: "站点名称",
       onInput: (event) => {
         bookmark.name = event.target.value;
         updateChrome();
@@ -154,11 +243,41 @@
         updateChrome();
       }
     });
+    const bookmarkDescription = inlineTextarea(bookmark.description, {
+      maxLength: 240,
+      rows: 2,
+      label: "书签介绍",
+      placeholder: "暂无介绍",
+      onInput: (event) => {
+        bookmark.description = event.target.value;
+        updateChrome();
+      }
+    });
     bookmarkName.className = "bookmark-name-input";
+    bookmarkDescription.className = "bookmark-description-input";
     bookmarkURL.className = "bookmark-url-input";
-    copy.append(bookmarkName, bookmarkURL);
-    card.append(copy);
-    card.append(actionButton("删除", "button-ghost button-small bookmark-delete", () => {
+    copy.append(bookmarkName, bookmarkDescription);
+
+    const urlPanel = element("label", "bookmark-url-panel");
+    const urlPanelId = "bookmark-url-editor-" + (++generatedId);
+    urlPanel.id = urlPanelId;
+    urlPanel.hidden = true;
+    urlPanel.append(
+      element("span", "bookmark-url-label", "链接地址"),
+      bookmarkURL
+    );
+
+    const actions = element("div", "bookmark-edit-actions");
+    const linkButton = iconButton("link", "编辑链接", "bookmark-link", () => {
+      const open = urlPanel.hidden;
+      urlPanel.hidden = !open;
+      linkButton.setAttribute("aria-expanded", open ? "true" : "false");
+      card.classList.toggle("is-url-editing", open);
+      if (open) focusInput(bookmarkURL);
+    });
+    linkButton.setAttribute("aria-expanded", "false");
+    linkButton.setAttribute("aria-controls", urlPanelId);
+    const deleteButton = iconButton("trash", "删除书签", "bookmark-delete", () => {
       const bookmarkIndex = category.bookmarks.indexOf(bookmark);
       if (bookmarkIndex < 0) return;
       category.bookmarks.splice(bookmarkIndex, 1);
@@ -167,7 +286,16 @@
       nodeBookmarks.delete(card);
       updateCategoryControls(category);
       updateChrome();
-    }));
+    });
+    actions.append(linkButton, deleteButton);
+    card.append(dragHandle("拖动书签排序"), copy, actions, urlPanel);
+    bookmarkURL.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      urlPanel.hidden = true;
+      linkButton.setAttribute("aria-expanded", "false");
+      card.classList.remove("is-url-editing");
+      linkButton.focus({ preventScroll: true });
+    });
     installDirectDrag(card, "bookmark", category, bookmark);
     bookmarkNodes.set(bookmark, card);
     nodeBookmarks.set(card, bookmark);
@@ -180,65 +308,80 @@
     const categoryName = inlineInput(category.name, {
       maxLength: 100,
       label: "分类名称",
-      placeholder: "输入分类名称",
+      placeholder: "分类名称",
       onInput: (event) => {
         category.name = event.target.value;
         updateChrome();
       }
     });
     categoryName.className = "category-name-input";
-    head.append(categoryName);
 
     const list = element("div", "bookmarks");
     const headActions = element("div", "category-head-actions");
-    const addBookmark = actionButton("添加书签", "add-bookmark button-ghost button-small", () => {
+    const addBookmark = iconButton("plus", "添加书签", "category-add-bookmark", () => {
       if (category.bookmarks.length >= 200) {
         app.setStatus("每个分类最多可添加 200 个书签", "error");
         return;
       }
-      const bookmark = { name: "新站点", url: "https://", icon: "" };
+      const bookmark = { name: "新站点", url: "https://", description: "", icon: "" };
       category.bookmarks.push(bookmark);
       const card = createBookmarkNode(category, bookmark);
-      list.append(card);
+      list.insertBefore(card, context.empty);
       updateCategoryControls(category);
       updateChrome();
       focusInput(card.querySelector(".bookmark-name-input"));
     });
-    headActions.append(
-      addBookmark,
-      actionButton("删除分类", "button-danger-quiet button-small", () => {
-        const categoryIndex = draft.categories.indexOf(category);
-        if (categoryIndex < 0) return;
-        const bookmarks = category.bookmarks.length;
-        const detail = bookmarks ? "该分类下的 " + bookmarks + " 个书签也会一并删除。" : "";
-        if (!window.confirm("确定删除“" + (category.name || "未命名分类") + "”吗？" + detail)) return;
-        draft.categories.splice(categoryIndex, 1);
-        for (const bookmark of category.bookmarks) {
-          const bookmarkNode = bookmarkNodes.get(bookmark);
-          if (bookmarkNode) nodeBookmarks.delete(bookmarkNode);
-          bookmarkNodes.delete(bookmark);
-        }
-        categoryNodes.delete(category);
-        nodeCategories.delete(section);
-        categoryContexts.delete(category);
-        section.remove();
-        updateStructureControls();
-        updateChrome();
-      })
-    );
-    head.append(headActions);
+    const deleteCategory = iconButton("trash", "删除分类", "category-delete", () => {
+      const categoryIndex = draft.categories.indexOf(category);
+      if (categoryIndex < 0) return;
+      const bookmarks = category.bookmarks.length;
+      const detail = bookmarks ? "该分类下的 " + bookmarks + " 个书签也会一并删除。" : "";
+      if (!window.confirm("确定删除“" + (category.name || "未命名分类") + "”吗？" + detail)) return;
+      draft.categories.splice(categoryIndex, 1);
+      for (const bookmark of category.bookmarks) {
+        const bookmarkNode = bookmarkNodes.get(bookmark);
+        if (bookmarkNode) nodeBookmarks.delete(bookmarkNode);
+        bookmarkNodes.delete(bookmark);
+      }
+      categoryNodes.delete(category);
+      nodeCategories.delete(section);
+      categoryContexts.delete(category);
+      section.remove();
+      updateStructureControls();
+      updateChrome();
+    });
+    headActions.append(addBookmark, deleteCategory);
+    head.append(dragHandle("拖动分类排序"), categoryName, headActions);
     installDirectDrag(head, "category", category, null);
     section.append(head);
 
     for (const bookmark of category.bookmarks) {
       list.append(createBookmarkNode(category, bookmark));
     }
+    const empty = element("div", "empty compact edit-empty", "此分类还没有书签");
+    empty.hidden = category.bookmarks.length > 0;
+    list.append(empty);
     section.append(list);
 
     categoryNodes.set(category, section);
     nodeCategories.set(section, category);
-    categoryContexts.set(category, { section, list, addBookmark });
+    const context = { section, list, empty, addBookmark };
+    categoryContexts.set(category, context);
     return section;
+  }
+
+  function addCategory() {
+    if (draft.categories.length >= 100) {
+      app.setStatus("分类数量不能超过 100 个", "error");
+      return;
+    }
+    const category = { name: "新分类 " + (draft.categories.length + 1), bookmarks: [] };
+    draft.categories.push(category);
+    const section = createCategoryNode(category);
+    elements.categories.append(section);
+    updateStructureControls();
+    updateChrome();
+    focusInput(section.querySelector(".category-name-input"));
   }
 
   function buildEditor() {
@@ -251,20 +394,6 @@
       elements.categories.append(createCategoryNode(category));
     }
 
-    addCategoryButton = actionButton("添加分类", "category add-category", () => {
-      if (draft.categories.length >= 100) {
-        app.setStatus("分类数量不能超过 100 个", "error");
-        return;
-      }
-      const category = { name: "新分类 " + (draft.categories.length + 1), bookmarks: [] };
-      draft.categories.push(category);
-      const section = createCategoryNode(category);
-      elements.categories.insertBefore(section, addCategoryButton);
-      updateStructureControls();
-      updateChrome();
-      focusInput(section.querySelector(".category-name-input"));
-    });
-    elements.categories.append(addCategoryButton);
     updateStructureControls();
     updateChrome();
   }
@@ -407,7 +536,10 @@
     if (currentIndex < candidates.length) {
       const next = settledRect(candidates[currentIndex]);
       if (probe.y > (slot.bottom + next.top) / 2 + DROP_HYSTERESIS) {
-        return { parent: elements.categories, before: candidates[currentIndex + 1] };
+        return {
+          parent: elements.categories,
+          before: candidates[currentIndex + 1] || null
+        };
       }
     }
 
@@ -423,7 +555,7 @@
     if (Math.abs(rawIndex - currentIndex) <= 1) rawIndex = currentIndex;
     return {
       parent: elements.categories,
-      before: rawIndex >= candidates.length ? addCategoryButton : candidates[rawIndex]
+      before: rawIndex >= candidates.length ? null : candidates[rawIndex]
     };
   }
 
@@ -687,6 +819,7 @@
   function installDirectDrag(dragArea, kind, category, bookmark) {
     dragArea.addEventListener("pointerdown", (downEvent) => {
       if (busy || downEvent.button !== 0 || isInteractive(downEvent.target)) return;
+      if (downEvent.target.closest(".drag-handle")) downEvent.preventDefault();
 
       const pointerId = downEvent.pointerId;
       const startX = downEvent.clientX;
@@ -741,22 +874,38 @@
   }
 
   function isInteractive(target) {
+    if (target.closest(".drag-handle")) return false;
     return Boolean(target.closest("input, button, a, textarea, select"));
   }
 
+  function restoreScrollPosition(x, y) {
+    const restore = () => window.scrollTo({ left: x, top: y, behavior: "auto" });
+    restore();
+    requestAnimationFrame(() => {
+      restore();
+      requestAnimationFrame(restore);
+    });
+  }
+
   function enter() {
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
     app.enterEditing();
     installControls();
     busy = false;
     buildEditor();
     app.setStatus("");
+    restoreScrollPosition(scrollX, scrollY);
   }
 
   function cancelEditing() {
     if (busy) return;
+    const scrollX = window.scrollX;
+    const scrollY = window.scrollY;
     app.exitEditing();
     removeControls();
     app.setStatus("");
+    restoreScrollPosition(scrollX, scrollY);
   }
 
   function validateDraft() {
@@ -768,6 +917,9 @@
         const bookmarkName = bookmark.name.trim();
         if (!bookmarkName) return "书签名称不能为空";
         if (Array.from(bookmarkName).length > 100) return "书签名称不能超过 100 个字符";
+        if (Array.from(bookmark.description || "").length > 240) {
+          return "“" + bookmarkName + "”的介绍不能超过 240 个字符";
+        }
         if (!app.safeURL(bookmark.url)) {
           return "“" + bookmarkName + "”的地址必须是有效的 http:// 或 https:// 链接";
         }
@@ -806,12 +958,15 @@
         body: JSON.stringify(payload)
       });
       busy = false;
+      const scrollX = window.scrollX;
+      const scrollY = window.scrollY;
       app.exitEditing(payload);
       removeControls();
       app.setStatus("导航设置已保存", "success");
+      restoreScrollPosition(scrollX, scrollY);
     } catch (error) {
       busy = false;
-      saveButton.textContent = "保存更改";
+      saveButton.textContent = "保存";
       updateChrome();
       updateStructureControls();
       if (error.message !== "unauthorized") {

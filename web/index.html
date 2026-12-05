@@ -11,9 +11,6 @@
 <body class="app-page">
   <header class="app-header">
     <div class="header-inner">
-      <a class="brand" href="/" aria-label="__SITE_TITLE__ 首页">
-        <span class="brand-copy"><strong>__SITE_TITLE__</strong></span>
-      </a>
       <nav class="header-actions" aria-label="页面操作">
         <a class="header-link" href="/settings">设置</a>
         <button class="button button-ghost" id="logout-button" type="button">退出登录</button>
@@ -22,15 +19,47 @@
   </header>
 
   <main class="workspace">
-    <section class="page-heading">
-      <div class="heading-copy">
-        <h1>__SITE_TITLE__</h1>
-        <p class="page-meta" id="hero-meta">正在加载…</p>
+    <section class="page-intro">
+      <div class="page-heading">
+        <div class="heading-copy">
+          <h1>__SITE_TITLE__</h1>
+          <p class="page-meta" id="hero-meta">正在加载…</p>
+        </div>
+        <div class="page-controls" id="view-controls">
+          <button class="button button-ghost edit-mode-trigger" id="edit-mode-button" type="button" title="编辑导航" aria-label="编辑导航">
+            <svg class="edit-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 20h9"></path>
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"></path>
+            </svg>
+          </button>
+        </div>
       </div>
-      <div class="page-controls" id="view-controls">
-        <input class="search-input" id="search-input" type="search" placeholder="搜索站点、域名或分类" autocomplete="off" aria-label="搜索导航">
-        <button class="button button-secondary" id="edit-mode-button" type="button">编辑导航</button>
-      </div>
+
+      <section class="search-region" aria-label="网页搜索">
+        <form class="search-form" id="search-form" role="search">
+          <div class="search-shell">
+            <div class="search-engine-picker">
+              <select class="search-engine-select" id="search-engine" aria-label="选择搜索引擎">
+                <option value="bing">Bing</option>
+                <option value="google">Google</option>
+                <option value="bilibili">Bilibili</option>
+                <option value="baidu">百度</option>
+                <option value="github">GitHub</option>
+              </select>
+            </div>
+            <span class="search-divider" aria-hidden="true"></span>
+            <div class="search-field">
+              <input class="search-input" id="search-input" type="search" placeholder="搜索网页" autocomplete="off" enterkeyhint="search" aria-label="搜索内容">
+              <button class="search-submit" id="search-submit" type="submit" aria-label="搜索" title="搜索">
+                <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7"></circle>
+                  <path d="m20 20-4-4"></path>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </form>
+      </section>
     </section>
 
     <p class="status" id="status" role="status"></p>

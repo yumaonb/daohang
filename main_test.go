@@ -419,6 +419,7 @@ func TestValidationOriginAndProxyIP(t *testing.T) {
 		{Categories: []Category{{Name: "", Bookmarks: []Bookmark{}}}},
 		{Categories: []Category{{Name: "x", Bookmarks: []Bookmark{{Name: "x", URL: "javascript:alert(1)"}}}}},
 		{Categories: []Category{{Name: "x", Bookmarks: []Bookmark{{Name: "x", URL: "https://example.com", Icon: "bad icon"}}}}},
+		{Categories: []Category{{Name: "x", Bookmarks: []Bookmark{{Name: "x", URL: "https://example.com", Description: strings.Repeat("a", maxDescriptionRunes+1)}}}}},
 	} {
 		if err := validateNavigation(bad); err == nil {
 			t.Fatal("invalid navigation accepted")
@@ -796,7 +797,7 @@ func TestAPIProtectionLoginAndAtomicSaves(t *testing.T) {
 		t.Fatalf("config save failed: %d %s", w.Code, w.Body.String())
 	}
 
-	navBody := `{"categories":[{"name":"工具","bookmarks":[{"name":"Example","url":"https://example.com","icon":"home"}]}]}`
+	navBody := `{"categories":[{"name":"工具","bookmarks":[{"name":"Example","url":"https://example.com","description":"示例站点介绍","icon":"home"}]}]}`
 	req = httptest.NewRequest(http.MethodPost, origin+"/api/save", strings.NewReader(navBody))
 	req.Header.Set("Origin", origin)
 	req.Header.Set("Content-Type", "application/json")
@@ -840,7 +841,9 @@ func TestAPIProtectionLoginAndAtomicSaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal(navFile, &decoded); err != nil || len(decoded.Categories) != 1 {
+	if err := json.Unmarshal(navFile, &decoded); err != nil || len(decoded.Categories) != 1 ||
+		len(decoded.Categories[0].Bookmarks) != 1 ||
+		decoded.Categories[0].Bookmarks[0].Description != "示例站点介绍" {
 		t.Fatalf("navigation JSON invalid: %v", err)
 	}
 

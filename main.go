@@ -48,6 +48,7 @@ const (
 	maxCategories       = 100
 	maxBookmarks        = 200
 	maxTextRunes        = 100
+	maxDescriptionRunes = 240
 	defaultSiteTitle    = "我的导航"
 	maxTitleRunes       = 30
 	maxURLBytes         = 2048
@@ -75,9 +76,10 @@ const (
 var webFS embed.FS
 
 type Bookmark struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
-	Icon string `json:"icon,omitempty"`
+	Name        string `json:"name"`
+	URL         string `json:"url"`
+	Description string `json:"description,omitempty"`
+	Icon        string `json:"icon,omitempty"`
 }
 
 type Category struct {
@@ -1589,6 +1591,9 @@ func validateNavigation(nav Navigation) error {
 			}
 			if strings.TrimSpace(bookmark.Name) == "" {
 				return errors.New("书签名不能为空")
+			}
+			if utf8.RuneCountInString(bookmark.Description) > maxDescriptionRunes {
+				return fmt.Errorf("书签介绍长度不能超过 %d", maxDescriptionRunes)
 			}
 			if len(bookmark.URL) > maxURLBytes || !strings.HasPrefix(bookmark.URL, "http://") && !strings.HasPrefix(bookmark.URL, "https://") {
 				return errors.New("URL 长度不能超过 2048，且必须以 http:// 或 https:// 开头")

@@ -1,8 +1,25 @@
 .category-head-edit {
-  align-items: center;
+  position: relative;
+  height: 44px;
+  min-height: 44px;
+  gap: 6px;
+  padding-right: 6px;
+  padding-left: 12px;
   cursor: grab;
-  touch-action: none;
+  touch-action: pan-y;
   user-select: none;
+}
+
+.category-head-edit::before {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 3px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--primary);
+  content: "";
+  transform: translateY(-50%);
 }
 
 .category-head-edit:active {
@@ -10,60 +27,132 @@
 }
 
 .category-name-input {
-  width: min(520px, 100%);
+  width: auto;
   min-width: 0;
-  height: 22px;
+  height: 32px;
+  flex: 1 1 auto;
   border: 1px solid transparent;
   border-radius: 5px;
-  padding: 0 0.45rem;
+  padding: 0 0.5rem;
   color: var(--ink);
   background: transparent;
-  font-size: 1rem;
+  font-size: 0.92rem;
   font-weight: 700;
-  line-height: 20px;
+  line-height: 30px;
   outline: none;
   transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }
 
 .category-name-input:hover {
   border-color: var(--line);
-  background: var(--surface-subtle);
+  background: var(--surface);
 }
 
 .category-name-input:focus {
   border-color: var(--primary);
   background: var(--surface);
-  box-shadow: 0 0 0 3px rgba(24, 89, 216, 0.1);
+  box-shadow: 0 0 0 3px rgba(24, 89, 216, 0.09);
 }
 
 .category-head-actions {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+  flex-wrap: nowrap;
+  gap: 2px;
 }
 
-.category-head-actions .button {
-  min-height: 22px;
-  padding: 0 0.55rem;
-  font-size: 0.75rem;
+.drag-handle {
+  display: inline-flex;
+  width: 26px;
+  height: 32px;
+  min-height: 32px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 5px;
+  padding: 0;
+  color: #8492a6;
+  background: transparent;
+  box-shadow: none;
+  cursor: grab;
+  touch-action: none;
 }
 
-/* Keep an empty edit-mode list the height of one bookmark row to avoid layout jump. */
-body.is-editing .bookmarks:empty {
-  min-height: 61px;
+.drag-handle:hover {
+  color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: none;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+  transform: none;
+}
+
+.drag-handle .editor-icon {
+  width: 17px;
+  height: 20px;
+  stroke-width: 2.6;
+}
+
+.icon-button {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  box-shadow: none;
+}
+
+.icon-button:hover {
+  color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: none;
+}
+
+.icon-button:active {
+  transform: none;
+}
+
+.editor-icon {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.category-delete:hover,
+.bookmark-delete:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .bookmark-edit {
+  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  height: var(--bookmark-height);
+  min-height: var(--bookmark-height);
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 0.35rem;
-  /* Match the read-only tile height so cards do not grow in edit mode. */
-  padding: 0.5rem 0.78rem;
+  gap: 5px;
+  overflow: visible;
+  border-color: var(--line);
+  padding: 9px 8px 9px 12px;
+  background: rgba(255, 255, 255, 0.9);
   cursor: grab;
-  touch-action: none;
+  touch-action: pan-y;
   user-select: none;
 }
 
@@ -72,16 +161,26 @@ body.is-editing .bookmarks:empty {
 }
 
 .bookmark-edit .bookmark-text {
-  gap: 0.12rem;
+  height: 100%;
+  justify-content: center;
+  gap: 2px;
+}
+
+.bookmark-edit > .drag-handle {
+  width: 22px;
+  height: 44px;
+  min-height: 44px;
+  margin-left: -5px;
 }
 
 .bookmark-name-input,
+.bookmark-description-input,
 .bookmark-url-input {
   width: 100%;
   min-width: 0;
   border: 1px solid transparent;
   border-radius: 4px;
-  padding: 0.18rem 0.28rem;
+  padding: 0 0.4rem;
   color: var(--ink);
   background: transparent;
   outline: none;
@@ -89,26 +188,40 @@ body.is-editing .bookmarks:empty {
 }
 
 .bookmark-name-input {
-  height: 24px;
-  font-size: 0.875rem;
+  height: 25px;
+  color: #19365f;
+  font-size: 0.9rem;
   font-weight: 650;
-  line-height: 1.35;
+  line-height: 23px;
 }
 
-.bookmark-url-input {
-  height: 18px;
+.bookmark-description-input {
+  height: 31px;
+  resize: none;
+  overflow: hidden;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.bookmark-name-input::placeholder,
+.bookmark-description-input::placeholder {
   color: var(--muted);
-  font-size: 0.7rem;
-  line-height: 1.3;
+}
+
+.bookmark-description-input::placeholder {
+  font-style: italic;
 }
 
 .bookmark-name-input:hover,
+.bookmark-description-input:hover,
 .bookmark-url-input:hover {
   border-color: var(--line);
   background: var(--surface-subtle);
 }
 
 .bookmark-name-input:focus,
+.bookmark-description-input:focus,
 .bookmark-url-input:focus {
   border-color: var(--primary);
   color: var(--ink);
@@ -116,45 +229,69 @@ body.is-editing .bookmarks:empty {
   box-shadow: 0 0 0 3px rgba(24, 89, 216, 0.09);
 }
 
-.bookmark-delete {
-  align-self: center;
-  opacity: 0.78;
-}
-
-.bookmark-delete:hover {
-  opacity: 1;
-}
-
-.add-bookmark {
-  flex: 0 0 auto;
-  border-style: dashed;
-  border-color: var(--primary-line);
-  color: var(--primary);
-  background: transparent;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-.add-bookmark:hover {
-  border-color: var(--primary);
-  color: var(--primary-hover);
-  background: var(--primary-soft);
-  box-shadow: none;
-  transform: none;
-}
-
-.add-category {
+.bookmark-edit-actions {
   display: flex;
-  width: 100%;
-  min-height: 72px;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  border-style: dashed;
+  gap: 2px;
+}
+
+.bookmark-edit-actions .icon-button {
+  width: 26px;
+  height: 26px;
+  min-height: 26px;
+}
+
+.bookmark-link[aria-expanded="true"] {
   color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.bookmark-url-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  z-index: 24;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.55rem;
+  border: 1px solid var(--primary-line);
+  border-radius: 7px;
+  padding: 8px 10px;
   background: var(--surface);
-  font-size: 0.9rem;
+  box-shadow: 0 10px 28px rgba(21, 54, 108, 0.14);
+  cursor: default;
+  user-select: text;
+}
+
+.bookmark-url-label {
+  color: var(--muted);
+  font-size: 0.72rem;
   font-weight: 650;
-  touch-action: manipulation;
+  white-space: nowrap;
+}
+
+.bookmark-url-input {
+  height: 32px;
+  border-color: var(--line);
+  padding: 0 0.55rem;
+  color: var(--ink-soft);
+  background: var(--surface-subtle);
+  font-size: 0.78rem;
+  line-height: 30px;
+}
+
+.bookmark-edit.is-url-editing {
+  z-index: 25;
+  border-color: var(--primary-line);
+  box-shadow: 0 5px 18px rgba(21, 54, 108, 0.09);
+}
+
+.edit-empty {
+  margin: 0;
 }
 
 .drag-placeholder {
@@ -166,28 +303,16 @@ body.is-editing .bookmarks:empty {
 }
 
 .drag-placeholder input,
+.drag-placeholder textarea,
 .drag-placeholder button,
 .drag-placeholder a {
   pointer-events: none !important;
 }
 
-.add-category:hover {
-  border-color: var(--primary-line);
-  color: var(--primary-hover);
-  background: var(--primary-soft);
-}
-
-.category {
-  transition: border-color 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
-}
-
-.bookmark-edit {
-  transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
-}
-
 .is-dragging,
 .is-dragging .category-head-edit,
-.is-dragging .bookmark-edit {
+.is-dragging .bookmark-edit,
+.is-dragging .drag-handle {
   cursor: grabbing;
 }
 
@@ -204,47 +329,44 @@ body.is-dragging {
   user-select: none;
 }
 
-@keyframes editor-enter {
-  from {
-    opacity: 0;
-    transform: translateY(3px);
+@media (max-width: 480px) {
+  .category-head-edit {
+    gap: 4px;
+    padding-right: 4px;
+    padding-left: 10px;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
 
-@media (max-width: 700px) {
-  .category-head-actions {
-    gap: 0.25rem;
+  .category-name-input {
+    padding-inline: 0.4rem;
+  }
+
+  .drag-handle {
+    width: 36px;
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .icon-button {
+    width: 28px;
+    height: 28px;
+    min-height: 28px;
   }
 
   .bookmark-edit {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-}
-
-@media (max-width: 480px) {
-  .category-head {
-    align-items: center;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 0.4rem;
+    gap: 4px;
+    padding: 9px 7px 9px 10px;
   }
 
-  .edit-inline-actions {
-    display: grid;
-    width: 100%;
-    grid-template-columns: 1fr 1fr;
+  .bookmark-edit > .drag-handle {
+    width: 32px;
+    height: 44px;
+    min-height: 44px;
+    margin-left: -4px;
   }
 
-  .edit-inline-actions .button {
-    width: 100%;
-  }
-
-  .add-category {
-    min-height: 64px;
+  .bookmark-url-panel {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.35rem;
   }
 }
 

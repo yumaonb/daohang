@@ -7,8 +7,10 @@
     meta: document.getElementById("hero-meta"),
     logout: document.getElementById("logout-button"),
     search: document.getElementById("search-input"),
-    editButton: document.getElementById("edit-mode-button"),
-    controls: document.getElementById("view-controls")
+    searchForm: document.getElementById("search-form"),
+    searchEngine: document.getElementById("search-engine"),
+    searchSubmit: document.getElementById("search-submit"),
+    editButton: document.getElementById("edit-mode-button")
   };
 
   const state = {
@@ -18,10 +20,6 @@
     editing: false,
     loadingEditor: false,
     editorPromise: null,
-    query: "",
-    searchFrame: 0,
-    readOnlyNodes: null,
-    noResults: null,
     bookmarkMeta: new WeakMap(),
     renderJob: null,
     renderHandle: 0,
@@ -32,6 +30,29 @@
   const READ_ONLY_BOOKMARKS_PER_TASK = 240;
   const READ_ONLY_CATEGORIES_PER_TASK = 8;
   const READ_ONLY_TASK_BUDGET_MS = 10;
+  const SEARCH_ENGINE_STORAGE_KEY = "navigation-search-engine";
+  const SEARCH_ENGINES = Object.freeze({
+    bing: {
+      label: "Bing",
+      endpoint: "https://www.bing.com/search?q="
+    },
+    google: {
+      label: "Google",
+      endpoint: "https://www.google.com/search?q="
+    },
+    bilibili: {
+      label: "Bilibili",
+      endpoint: "https://search.bilibili.com/all?keyword="
+    },
+    baidu: {
+      label: "百度",
+      endpoint: "https://www.baidu.com/s?wd="
+    },
+    github: {
+      label: "GitHub",
+      endpoint: "https://github.com/search?q="
+    }
+  });
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -48,6 +69,7 @@
         bookmarks: (Array.isArray(category.bookmarks) ? category.bookmarks : []).map((bookmark) => ({
           name: String(bookmark.name || ""),
           url: String(bookmark.url || ""),
+          description: String(bookmark.description || ""),
           icon: String(bookmark.icon || "")
         }))
       }))
@@ -95,21 +117,10 @@
     const details = analyzeURL(bookmark.url);
     const meta = {
       safeURL: details.safe,
-      host: details.host,
-      searchText: [bookmark.name, bookmark.url, details.host]
-        .map((value) => String(value || "").toLocaleLowerCase())
-        .join("\n")
+      host: details.host
     };
     state.bookmarkMeta.set(bookmark, meta);
     return meta;
-  }
-
-  function categoryMatchesQuery(category, query) {
-    return !query || String(category.name || "").toLocaleLowerCase().includes(query);
-  }
-
-  function bookmarkMatchesQuery(bookmark, query, categoryMatches) {
-    return !query || categoryMatches || readOnlyBookmarkMeta(bookmark).searchText.includes(query);
   }
 
   function setStatus(message, kind) {
@@ -122,55 +133,33 @@
   }
 
   function syncChrome() {
-    elements.search.disabled = state.editing;
+    syncSearchAction();
     elements.editButton.disabled = state.editing || state.loadingEditor || !state.loaded;
     document.body.classList.toggle("is-editing", state.editing);
     updateBeforeUnload();
   }
 
-  function updateReadOnlySearch() {
-    const nodes = state.readOnlyNodes;
-    if (!nodes || state.editing) return;
-
-    const sourceCategories = state.saved.categories;
-    const query = state.query.trim().toLocaleLowerCase();
-    let visibleCategories = 0;
-
-    for (const category of sourceCategories) {
-      const categoryNodes = nodes.categories.get(category);
-      if (!categoryNodes) continue;
-
-      const categoryMatches = categoryMatchesQuery(category, query);
-      let visibleBookmarks = 0;
-
-      for (const bookmark of category.bookmarks) {
-        const bookmarkNode = nodes.bookmarks.get(bookmark);
-        if (!bookmarkNode) continue;
-        const matches = bookmarkMatchesQuery(bookmark, query, categoryMatches);
-        bookmarkNode.hidden = !matches;
-        if (matches) visibleBookmarks += 1;
-      }
-
-      categoryNodes.visibleBookmarks = visibleBookmarks;
-      const categoryVisible = !query || categoryMatches || visibleBookmarks > 0;
-      categoryNodes.section.hidden = !categoryVisible;
-      categoryNodes.empty.hidden = category.bookmarks.length > 0 || visibleBookmarks > 0;
-      if (categoryVisible) {
-        visibleCategories += 1;
-      }
-    }
-
-    if (state.noResults) {
-      state.noResults.hidden = Boolean(state.renderJob) || !query || visibleCategories > 0;
-    }
+  function selectedSearchEngine() {
+    return SEARCH_ENGINES[elements.searchEngine.value] || SEARCH_ENGINES.bing;
   }
 
-  function scheduleReadOnlySearch() {
-    if (state.searchFrame) return;
-    state.searchFrame = requestAnimationFrame(() => {
-      state.searchFrame = 0;
-      updateReadOnlySearch();
-    });
+  function syncSearchAction() {
+    const engine = selectedSearchEngine();
+    elements.searchSubmit.disabled = false;
+    elements.searchSubmit.setAttribute("aria-label", "使用 " + engine.label + " 搜索");
+    elements.searchSubmit.title = "使用 " + engine.label + " 搜索";
+  }
+
+  function restoreSearchEngine() {
+    let saved = "";
+    try {
+      saved = window.localStorage.getItem(SEARCH_ENGINE_STORAGE_KEY) || "";
+    } catch {
+      saved = "";
+    }
+    if (SEARCH_ENGINES[saved]) elements.searchEngine.value = saved;
+    else elements.searchEngine.value = "bing";
+    syncSearchAction();
   }
 
   function cancelReadOnlyRender() {
@@ -188,11 +177,12 @@
     state.renderProgress = null;
   }
 
-  function createReadOnlyCategory(category, nodes) {
+  function createReadOnlyCategory(category) {
     const section = element("section", "category");
     const head = element("div", "category-head");
     const categoryName = element("h2", "", category.name || "未命名分类");
-    head.append(categoryName);
+    const categoryCount = element("span", "category-count", category.bookmarks.length + " 个站点");
+    head.append(categoryName, categoryCount);
     section.append(head);
 
     const list = element("div", "bookmarks");
@@ -204,14 +194,12 @@
     const context = {
       section,
       empty,
-      list,
-      visibleBookmarks: 0
+      list
     };
-    nodes.categories.set(category, context);
     return context;
   }
 
-  function createReadOnlyBookmark(bookmark, nodes, query, categoryMatches) {
+  function createReadOnlyBookmark(bookmark) {
     const meta = readOnlyBookmarkMeta(bookmark);
     const card = element(meta.safeURL ? "a" : "div", "bookmark");
     if (meta.safeURL) {
@@ -224,19 +212,14 @@
     }
     const copy = element("span", "bookmark-text");
     copy.append(element("span", "bookmark-name", bookmark.name || "未命名站点"));
+    copy.append(element(
+      "span",
+      bookmark.description ? "bookmark-description" : "bookmark-description is-empty",
+      bookmark.description || "暂无介绍"
+    ));
     copy.append(element("span", "bookmark-host", meta.host || "地址未设置"));
     card.append(copy);
-    card.hidden = !bookmarkMatchesQuery(bookmark, query, categoryMatches);
-    nodes.bookmarks.set(bookmark, card);
     return card;
-  }
-
-  function refreshReadOnlyCategory(category, categoryNodes) {
-    const query = state.query.trim().toLocaleLowerCase();
-    const categoryMatches = categoryMatchesQuery(category, query);
-    const categoryVisible = !query || categoryMatches || categoryNodes.visibleBookmarks > 0;
-    categoryNodes.section.hidden = !categoryVisible;
-    categoryNodes.empty.hidden = category.bookmarks.length > 0 || categoryNodes.visibleBookmarks > 0;
   }
 
   function renderReadOnlyChunk(job, deadline) {
@@ -247,19 +230,17 @@
       READ_ONLY_TASK_BUDGET_MS,
       deadline && !deadline.didTimeout ? deadline.timeRemaining() : READ_ONLY_TASK_BUDGET_MS
     );
-    const query = state.query.trim().toLocaleLowerCase();
     let bookmarksAdded = 0;
     let categoriesAdded = 0;
 
     while (job.categoryIndex < job.categories.length) {
       const category = job.categories[job.categoryIndex];
       if (!job.currentCategory) {
-        job.currentCategory = createReadOnlyCategory(category, job.nodes);
+        job.currentCategory = createReadOnlyCategory(category);
         categoriesAdded += 1;
       }
 
       const categoryNodes = job.currentCategory;
-      const categoryMatches = categoryMatchesQuery(category, query);
       const remainingBookmarks = category.bookmarks.length - job.bookmarkIndex;
       if (remainingBookmarks > 0) {
         const fragment = document.createDocumentFragment();
@@ -269,18 +250,15 @@
         );
         for (let index = 0; index < count; index += 1) {
           const bookmark = category.bookmarks[job.bookmarkIndex];
-          const card = createReadOnlyBookmark(bookmark, job.nodes, query, categoryMatches);
-          if (!card.hidden) categoryNodes.visibleBookmarks += 1;
+          const card = createReadOnlyBookmark(bookmark);
           fragment.append(card);
           job.bookmarkIndex += 1;
         }
         categoryNodes.list.insertBefore(fragment, categoryNodes.empty);
         bookmarksAdded += count;
-        refreshReadOnlyCategory(category, categoryNodes);
       }
 
       if (job.bookmarkIndex >= category.bookmarks.length) {
-        refreshReadOnlyCategory(category, categoryNodes);
         job.categoryIndex += 1;
         job.bookmarkIndex = 0;
         job.currentCategory = null;
@@ -330,23 +308,12 @@
     state.renderHandleKind = "";
     state.renderProgress?.remove();
     state.renderProgress = null;
-
-    state.noResults = element("div", "empty", "没有找到匹配的站点或分类");
-    state.noResults.hidden = true;
-    elements.categories.append(state.noResults);
-    updateReadOnlySearch();
   }
 
   function renderReadOnly() {
     cancelReadOnlyRender();
     const sourceCategories = state.saved.categories;
     elements.meta.hidden = true;
-    const nodes = {
-      categories: new WeakMap(),
-      bookmarks: new WeakMap()
-    };
-    state.readOnlyNodes = nodes;
-    state.noResults = null;
     elements.categories.replaceChildren();
     if (sourceCategories.length === 0) {
       elements.categories.append(
@@ -362,7 +329,6 @@
 
     const job = {
       categories: sourceCategories,
-      nodes,
       categoryIndex: 0,
       bookmarkIndex: 0,
       currentCategory: null
@@ -382,14 +348,10 @@
   function setLoadingVisual(visible) {
     if (!state.loadingEditor) visible = false;
     elements.editButton.setAttribute("aria-busy", visible ? "true" : "false");
-    if (visible) {
-      const dots = element("span", "loading-dots");
-      dots.setAttribute("aria-hidden", "true");
-      elements.editButton.replaceChildren(document.createTextNode("加载编辑模式"), dots);
-      elements.editButton.disabled = true;
-      return;
-    }
-    elements.editButton.textContent = "编辑导航";
+    elements.editButton.classList.toggle("is-loading", visible);
+    elements.editButton.title = visible ? "正在加载编辑模式" : "编辑导航";
+    elements.editButton.setAttribute("aria-label", visible ? "正在加载编辑模式" : "编辑导航");
+    if (visible) elements.editButton.disabled = true;
   }
 
   function ensureEditor() {
@@ -488,9 +450,25 @@
     }
   }
 
-  elements.search.addEventListener("input", () => {
-    state.query = elements.search.value;
-    if (!state.editing) scheduleReadOnlySearch();
+  elements.searchEngine.addEventListener("change", () => {
+    const value = SEARCH_ENGINES[elements.searchEngine.value] ? elements.searchEngine.value : "bing";
+    elements.searchEngine.value = value;
+    try {
+      window.localStorage.setItem(SEARCH_ENGINE_STORAGE_KEY, value);
+    } catch {
+      // Search still works when browser storage is unavailable.
+    }
+    syncSearchAction();
+  });
+  elements.searchForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const query = elements.search.value.trim();
+    if (!query) {
+      elements.search.focus();
+      return;
+    }
+    const endpoint = selectedSearchEngine().endpoint;
+    window.open(endpoint + encodeURIComponent(query), "_blank", "noopener,noreferrer");
   });
   elements.editButton.addEventListener("click", startEditing);
   elements.logout.addEventListener("click", async () => {
@@ -516,7 +494,6 @@
     setStatus,
     requestJSON,
     renderReadOnly,
-    scheduleReadOnlySearch,
     updateBeforeUnload,
     syncChrome,
     getSaved() {
@@ -547,6 +524,7 @@
     }
   };
 
+  restoreSearchEngine();
   syncChrome();
   load();
 })();
