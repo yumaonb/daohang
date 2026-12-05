@@ -1006,10 +1006,11 @@
     if (busy) return;
     const scrollX = window.scrollX;
     const scrollY = window.scrollY;
-    app.exitEditing();
+    const restoreScroll = () => restoreScrollPosition(scrollX, scrollY);
+    app.exitEditing(undefined, { onComplete: restoreScroll });
     removeControls();
     app.setStatus("");
-    restoreScrollPosition(scrollX, scrollY);
+    restoreScroll();
   }
 
   function validateDraft() {
@@ -1064,10 +1065,11 @@
       busy = false;
       const scrollX = window.scrollX;
       const scrollY = window.scrollY;
-      app.exitEditing(payload);
+      const restoreScroll = () => restoreScrollPosition(scrollX, scrollY);
+      app.exitEditing(payload, { onComplete: restoreScroll });
       removeControls();
       app.setStatus("导航设置已保存", "success");
-      restoreScrollPosition(scrollX, scrollY);
+      restoreScroll();
     } catch (error) {
       busy = false;
       saveButton.textContent = "保存";

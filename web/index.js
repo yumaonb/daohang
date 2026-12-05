@@ -28,8 +28,7 @@
     bookmarkMeta: new WeakMap(),
     renderJob: null,
     renderHandle: 0,
-    renderHandleKind: "",
-    renderProgress: null
+    renderHandleKind: ""
   };
 
   const READ_ONLY_BOOKMARKS_PER_TASK = 240;
@@ -248,11 +247,9 @@
     state.renderHandle = 0;
     state.renderHandleKind = "";
     state.renderJob = null;
-    state.renderProgress?.remove();
-    state.renderProgress = null;
   }
 
-  function createReadOnlyCategory(category, index) {
+  function createReadOnlyCategory(category, index, target) {
     const section = element("section", "category");
     section.id = "category-" + (index + 1);
     const head = element("div", "category-head");
@@ -266,7 +263,7 @@
     empty.hidden = category.bookmarks.length > 0;
     list.append(empty);
     section.append(list);
-    elements.categories.insertBefore(section, state.renderProgress);
+    target.append(section);
     const context = {
       section,
       empty,
@@ -310,7 +307,7 @@
     while (job.categoryIndex < job.categories.length) {
       const category = job.categories[job.categoryIndex];
       if (!job.currentCategory) {
-        job.currentCategory = createReadOnlyCategory(category, job.categoryIndex);
+        job.currentCategory = createReadOnlyCategory(category, job.categoryIndex, job.stage);
         categoriesAdded += 1;
       }
 
@@ -380,33 +377,34 @@
     state.renderJob = null;
     state.renderHandle = 0;
     state.renderHandleKind = "";
-    state.renderProgress?.remove();
-    state.renderProgress = null;
+    elements.categories.replaceChildren(job.stage);
+    if (typeof job.onComplete === "function") job.onComplete();
   }
 
-  function renderReadOnly() {
+  function renderReadOnly(options) {
+    const onComplete = options && typeof options.onComplete === "function"
+      ? options.onComplete
+      : null;
     cancelReadOnlyRender();
     buildCategoryNavigation();
     const sourceCategories = state.saved.categories;
     elements.meta.hidden = true;
-    elements.categories.replaceChildren();
     if (sourceCategories.length === 0) {
-      elements.categories.append(
+      elements.categories.replaceChildren(
         element("div", "empty", "还没有导航数据。点击“编辑导航”开始添加分类和站点。")
       );
+      if (onComplete) onComplete();
       return;
     }
 
-    state.renderProgress = element("div", "empty compact", "正在载入更多导航项…");
-    state.renderProgress.setAttribute("role", "status");
-    state.renderProgress.setAttribute("aria-live", "polite");
-    elements.categories.append(state.renderProgress);
-
+    const stage = document.createDocumentFragment();
     const job = {
       categories: sourceCategories,
       categoryIndex: 0,
       bookmarkIndex: 0,
-      currentCategory: null
+      currentCategory: null,
+      stage,
+      onComplete
     };
     state.renderJob = job;
     const done = renderReadOnlyChunk(job, {
@@ -443,7 +441,7 @@
 
     const scriptPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = "/assets/edit.js?v=20261205-3";
+      script.src = "/assets/edit.js?v=20261205-5";
       script.async = true;
       script.addEventListener("load", resolve, { once: true });
       script.addEventListener("error", () => reject(new Error("编辑模式加载失败")), { once: true });
@@ -612,7 +610,7 @@
       state.editing = true;
       syncChrome();
     },
-    exitEditing(savedValue) {
+    exitEditing(savedValue, options) {
       if (savedValue) {
         state.saved = cloneNavigation(savedValue);
         state.draft = cloneNavigation(savedValue);
@@ -621,7 +619,7 @@
       }
       state.editing = false;
       syncChrome();
-      renderReadOnly();
+      renderReadOnly(options);
     }
   };
 
