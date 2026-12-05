@@ -1126,7 +1126,7 @@ func (s *server) route(w http.ResponseWriter, r *http.Request) {
 		s.handlePage(w, r, "web/settings-devices.html", true)
 	case "/login":
 		s.handleLoginPage(w, r)
-	case "/assets/app.css", "/assets/login.css", "/assets/settings.css", "/assets/edit.css", "/assets/index.js", "/assets/edit.js", "/assets/settings.js", "/assets/login.js":
+	case "/assets/app.css", "/assets/login.css", "/assets/settings.css", "/assets/edit.css", "/assets/toast.css", "/assets/index.js", "/assets/edit.js", "/assets/settings.js", "/assets/login.js", "/assets/toast.js":
 		s.handleAsset(w, r)
 	case "/api/data":
 		s.handleData(w, r)
@@ -1188,10 +1188,12 @@ func (s *server) handleAsset(w http.ResponseWriter, r *http.Request) {
 		"/assets/login.css":    "text/css; charset=utf-8",
 		"/assets/settings.css": "text/css; charset=utf-8",
 		"/assets/edit.css":     "text/css; charset=utf-8",
+		"/assets/toast.css":    "text/css; charset=utf-8",
 		"/assets/index.js":     "text/javascript; charset=utf-8",
 		"/assets/edit.js":      "text/javascript; charset=utf-8",
 		"/assets/settings.js":  "text/javascript; charset=utf-8",
 		"/assets/login.js":     "text/javascript; charset=utf-8",
+		"/assets/toast.js":     "text/javascript; charset=utf-8",
 	}
 	w.Header().Set("Cache-Control", staticAssetCache)
 	s.serveEmbedded(w, "web"+strings.TrimPrefix(r.URL.Path, "/assets"), contentTypes[r.URL.Path])

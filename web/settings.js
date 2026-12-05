@@ -12,7 +12,18 @@
 
   function setStatus(node, message, kind) {
     if (!node) return;
-    node.textContent = message || "";
+    const text = message || "";
+    const isResult = kind === "success" || kind === "error";
+    const canToast = window.AppToast && typeof window.AppToast.show === "function";
+
+    if (isResult && text && canToast) {
+      window.AppToast.show(text, kind);
+      node.textContent = "";
+      node.className = "status";
+      return;
+    }
+
+    node.textContent = text;
     node.className = kind ? "status " + kind : "status";
   }
 
@@ -176,8 +187,7 @@
         return;
       }
 
-      saveButton.disabled = true;
-      setStatus(status, "正在保存…");
+      const stopBusy = window.AppToast.busy(saveButton, "保存中");
       try {
         await requestJSON("/api/config", {
           method: "POST",
@@ -196,7 +206,7 @@
           setStatus(status, "保存失败：" + error.message, "error");
         }
       } finally {
-        saveButton.disabled = false;
+        stopBusy();
       }
     }
 
@@ -241,8 +251,7 @@
         return;
       }
 
-      saveButton.disabled = true;
-      setStatus(status, "正在保存…");
+      const stopBusy = window.AppToast.busy(saveButton, "保存中");
       try {
         await requestJSON("/api/config", {
           method: "POST",
@@ -258,7 +267,7 @@
           setStatus(status, "保存失败：" + error.message, "error");
         }
       } finally {
-        saveButton.disabled = false;
+        stopBusy();
       }
     }
 
@@ -435,7 +444,7 @@
     async function loadSessions(showLoading) {
       if (state.loading) return;
       state.loading = true;
-      if (refreshButton) refreshButton.disabled = true;
+      const stopRefresh = window.AppToast.busy(refreshButton, "刷新中");
       if (logoutAllButton) logoutAllButton.disabled = true;
       if (showLoading) {
         tbody.replaceChildren(loadingRow("正在加载登录设备…"));
@@ -457,7 +466,7 @@
         }
       } finally {
         state.loading = false;
-        if (refreshButton) refreshButton.disabled = false;
+        stopRefresh();
         if (logoutAllButton) logoutAllButton.disabled = false;
       }
     }
@@ -465,8 +474,7 @@
     async function revokeSession() {
       const session = state.activeSession;
       if (!session) return;
-      drawerAction.disabled = true;
-      setStatus(status, "正在撤销设备…");
+      const stopBusy = window.AppToast.busy(drawerAction, "下线中");
       try {
         await requestJSON("/api/sessions/revoke", {
           method: "POST",
@@ -484,13 +492,12 @@
           setStatus(status, "下线失败：" + error.message, "error");
         }
       } finally {
-        drawerAction.disabled = false;
+        stopBusy();
       }
     }
 
     async function logoutAll() {
-      drawerAction.disabled = true;
-      setStatus(status, "正在退出所有设备…");
+      const stopBusy = window.AppToast.busy(drawerAction, "下线中");
       try {
         await requestJSON("/api/logout-all", { method: "POST" });
         window.location.replace("/login");
@@ -498,7 +505,7 @@
         if (error.message !== "unauthorized") {
           setStatus(status, "退出所有设备失败，请稍后重试", "error");
         }
-        drawerAction.disabled = false;
+        stopBusy();
       }
     }
 

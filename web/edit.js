@@ -1050,7 +1050,7 @@
     busy = true;
     updateChrome();
     updateStructureControls();
-    saveButton.textContent = "正在保存…";
+    const stopBusy = window.AppToast.busy(saveButton, "保存中");
     app.setStatus("");
     try {
       const payload = app.cloneNavigation(draft);
@@ -1072,7 +1072,7 @@
       restoreScroll();
     } catch (error) {
       busy = false;
-      saveButton.textContent = "保存";
+      stopBusy();
       updateChrome();
       updateStructureControls();
       if (error.message !== "unauthorized") {

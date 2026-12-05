@@ -625,11 +625,29 @@ func TestGzipMiddlewareAndSecurityHeaders(t *testing.T) {
 
 func TestStaticAssetCacheAndSessionPruning(t *testing.T) {
 	s := &server{}
-	req := httptest.NewRequest(http.MethodGet, "https://nav.example.com/assets/app.css", nil)
-	w := httptest.NewRecorder()
-	s.route(w, req)
-	if w.Code != http.StatusOK || w.Header().Get("Cache-Control") != staticAssetCache {
-		t.Fatalf("static asset cache header = %q status=%d", w.Header().Get("Cache-Control"), w.Code)
+	assets := []struct {
+		path        string
+		contentType string
+	}{
+		{"/assets/app.css", "text/css; charset=utf-8"},
+		{"/assets/toast.css", "text/css; charset=utf-8"},
+		{"/assets/toast.js", "text/javascript; charset=utf-8"},
+	}
+	for _, asset := range assets {
+		req := httptest.NewRequest(http.MethodGet, "https://nav.example.com"+asset.path, nil)
+		w := httptest.NewRecorder()
+		s.route(w, req)
+		if w.Code != http.StatusOK ||
+			w.Header().Get("Cache-Control") != staticAssetCache ||
+			w.Header().Get("Content-Type") != asset.contentType {
+			t.Fatalf(
+				"static asset %s: type=%q cache=%q status=%d",
+				asset.path,
+				w.Header().Get("Content-Type"),
+				w.Header().Get("Cache-Control"),
+				w.Code,
+			)
+		}
 	}
 
 	now := time.Now()

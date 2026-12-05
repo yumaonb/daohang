@@ -128,7 +128,18 @@
   }
 
   function setStatus(message, kind) {
-    elements.status.textContent = message || "";
+    const text = message || "";
+    const isResult = kind === "success" || kind === "error";
+    const canToast = window.AppToast && typeof window.AppToast.show === "function";
+
+    if (isResult && text && canToast) {
+      window.AppToast.show(text, kind);
+      elements.status.textContent = "";
+      elements.status.className = "status";
+      return;
+    }
+
+    elements.status.textContent = text;
     elements.status.className = kind ? "status " + kind : "status";
   }
 
@@ -136,18 +147,22 @@
     window.onbeforeunload = isDirty() ? () => true : null;
   }
 
-  function syncEditButton(loading) {
+  function syncEditButton() {
     const label = state.editing ? "退出编辑" : "编辑导航";
+    if (state.loadingEditor) {
+      elements.editButton.disabled = true;
+      return;
+    }
     elements.editButton.textContent = label;
-    elements.editButton.disabled = state.loadingEditor || !state.loaded;
-    elements.editButton.title = loading ? "正在加载编辑模式" : label;
-    elements.editButton.setAttribute("aria-label", loading ? "正在加载编辑模式" : label);
+    elements.editButton.disabled = !state.loaded;
+    elements.editButton.title = label;
+    elements.editButton.setAttribute("aria-label", label);
     elements.editButton.setAttribute("aria-pressed", state.editing ? "true" : "false");
   }
 
   function syncChrome() {
     syncSearchAction();
-    syncEditButton(false);
+    syncEditButton();
     document.body.classList.toggle("is-editing", state.editing);
     updateBeforeUnload();
   }
@@ -418,13 +433,6 @@
     }
   }
 
-  function setLoadingVisual(visible) {
-    if (!state.loadingEditor) visible = false;
-    elements.editButton.setAttribute("aria-busy", visible ? "true" : "false");
-    elements.editButton.classList.toggle("is-loading", visible);
-    syncEditButton(visible);
-  }
-
   function ensureEditor() {
     if (window.NavigationEditor) return Promise.resolve();
     if (state.editorPromise) return state.editorPromise;
@@ -461,20 +469,19 @@
   async function startEditing() {
     if (!state.loaded || state.editing || state.loadingEditor) return;
     state.loadingEditor = true;
-    syncEditButton(false);
+    syncEditButton();
     setStatus("");
 
-    const slowTimer = window.setTimeout(() => setLoadingVisual(true), 100);
+    const stopBusy = window.AppToast.busy(elements.editButton, "加载中");
     try {
       await ensureEditor();
-      window.clearTimeout(slowTimer);
+      stopBusy();
       state.loadingEditor = false;
-      setLoadingVisual(false);
+      syncChrome();
       window.NavigationEditor.enter();
     } catch (error) {
-      window.clearTimeout(slowTimer);
+      stopBusy();
       state.loadingEditor = false;
-      setLoadingVisual(false);
       syncChrome();
       setStatus(error.message + "，请刷新页面后重试", "error");
     }
@@ -572,7 +579,7 @@
   elements.editButton.addEventListener("click", toggleEditing);
   elements.logout.addEventListener("click", async () => {
     if (isDirty() && !window.confirm("还有未保存的导航更改，确定退出吗？")) return;
-    elements.logout.disabled = true;
+    const stopBusy = window.AppToast.busy(elements.logout, "退出中");
     try {
       await requestJSON("/api/logout", { method: "POST" });
       window.location.replace("/login");
@@ -580,7 +587,7 @@
       if (error.message !== "unauthorized") {
         setStatus("退出失败，请稍后重试", "error");
       }
-      elements.logout.disabled = false;
+      stopBusy();
     }
   });
 

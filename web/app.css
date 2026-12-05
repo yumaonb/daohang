@@ -745,11 +745,11 @@ body.is-editing .back-to-top {
 
 .category-count {
   flex: 0 0 auto;
-  border: 1px solid var(--category-border);
+  border: 1px solid #dce7f8;
   border-radius: 999px;
   padding: 0.12rem 0.48rem;
-  color: var(--category-accent);
-  background: var(--category-tint);
+  color: var(--primary);
+  background: var(--surface-blue);
   font-size: 0.68rem;
   font-weight: 650;
 }

@@ -11,6 +11,18 @@
   let pendingChallenge = null;
   let busy = false;
 
+  function showError(message) {
+    const text = String(message || "登录失败，请检查密码后重试。");
+    if (window.AppToast && typeof window.AppToast.show === "function") {
+      window.AppToast.show(text, "error");
+      status.textContent = "";
+      status.className = "status";
+      return;
+    }
+    status.textContent = text;
+    status.className = "status error";
+  }
+
   function parseChallenge(value) {
     if (!value || typeof value !== "object") {
       return null;
@@ -126,8 +138,14 @@
       return;
     }
     busy = true;
-    button.disabled = true;
     status.className = "status";
+    status.textContent = "";
+    const stopBusy = window.AppToast && typeof window.AppToast.busy === "function"
+      ? window.AppToast.busy(button, "验证中")
+      : (() => {
+          button.disabled = true;
+          return undefined;
+        })();
     const password = passwordInput.value;
 
     try {
@@ -136,15 +154,11 @@
       let proof = null;
 
       if (challenge) {
-        status.textContent = "正在完成安全验证…";
         await yieldToMainThread();
         proof = {
           challenge: challenge.token,
           proof: await solveChallenge(challenge)
         };
-        status.textContent = "正在验证…";
-      } else {
-        status.textContent = "正在验证…";
       }
 
       const result = await postLogin(password, proof);
@@ -159,13 +173,16 @@
       }
       throw new Error(result.message);
     } catch (error) {
-      status.textContent = error.message || "登录失败，请检查密码后重试。";
-      status.className = "status error";
+      showError(error.message);
       // 保持焦点在输入框上，浏览器自带的显示/隐藏密码按钮不会消失。
       passwordInput.focus();
     } finally {
       busy = false;
-      button.disabled = false;
+      if (stopBusy) {
+        stopBusy();
+      } else {
+        button.disabled = false;
+      }
     }
   });
 })();
