@@ -1079,5 +1079,5 @@
     }
   }
 
-  window.NavigationEditor = { enter };
+  window.NavigationEditor = { enter, exit: cancelEditing };
 })();

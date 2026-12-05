@@ -237,7 +237,7 @@ textarea:focus-visible {
 .header-actions .button,
 .header-link {
   min-height: 32px;
-  border-radius: 6px;
+  border-radius: 999px;
   padding: 0.34rem 0.6rem;
   color: var(--muted);
   background: transparent;
@@ -426,21 +426,10 @@ body.is-editing .back-to-top {
   font-size: 0.8rem;
 }
 
-.page-controls {
-  display: flex;
-  flex: 0 0 auto;
-  min-width: 0;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 0.5rem;
-}
-
 .edit-mode-trigger {
-  width: 34px;
-  min-height: 34px;
-  border: 0;
-  border-radius: 7px;
-  padding: 0;
+  min-height: 32px;
+  border-radius: 999px;
+  padding: 0.34rem 0.6rem;
   color: var(--muted);
   background: transparent;
 }
@@ -448,6 +437,17 @@ body.is-editing .back-to-top {
 .edit-mode-trigger:hover {
   color: var(--primary);
   background: var(--primary-soft);
+  box-shadow: none;
+}
+
+.edit-mode-trigger[aria-pressed="true"],
+.edit-mode-trigger[aria-pressed="true"]:hover {
+  color: #ffffff;
+  background: var(--primary);
+}
+
+.edit-mode-trigger[aria-pressed="true"]:hover {
+  background: var(--primary-hover);
 }
 
 .edit-mode-trigger.is-loading {
@@ -455,20 +455,10 @@ body.is-editing .back-to-top {
 }
 
 .edit-mode-trigger:disabled {
-  color: var(--primary);
-  background: var(--primary-soft);
-  cursor: default;
-  opacity: 0.72;
-}
-
-.edit-icon {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 2;
+  color: var(--muted);
+  background: transparent;
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 .search-region {

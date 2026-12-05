@@ -137,9 +137,18 @@
     window.onbeforeunload = isDirty() ? () => true : null;
   }
 
+  function syncEditButton(loading) {
+    const label = state.editing ? "退出编辑" : "编辑导航";
+    elements.editButton.textContent = label;
+    elements.editButton.disabled = state.loadingEditor || !state.loaded;
+    elements.editButton.title = loading ? "正在加载编辑模式" : label;
+    elements.editButton.setAttribute("aria-label", loading ? "正在加载编辑模式" : label);
+    elements.editButton.setAttribute("aria-pressed", state.editing ? "true" : "false");
+  }
+
   function syncChrome() {
     syncSearchAction();
-    elements.editButton.disabled = state.editing || state.loadingEditor || !state.loaded;
+    syncEditButton(false);
     document.body.classList.toggle("is-editing", state.editing);
     updateBeforeUnload();
   }
@@ -415,9 +424,7 @@
     if (!state.loadingEditor) visible = false;
     elements.editButton.setAttribute("aria-busy", visible ? "true" : "false");
     elements.editButton.classList.toggle("is-loading", visible);
-    elements.editButton.title = visible ? "正在加载编辑模式" : "编辑导航";
-    elements.editButton.setAttribute("aria-label", visible ? "正在加载编辑模式" : "编辑导航");
-    if (visible) elements.editButton.disabled = true;
+    syncEditButton(visible);
   }
 
   function ensureEditor() {
@@ -426,7 +433,7 @@
 
     const style = document.createElement("link");
     style.rel = "stylesheet";
-    style.href = "/assets/edit.css?v=20261205-2";
+    style.href = "/assets/edit.css?v=20261205-3";
 
     const stylePromise = new Promise((resolve, reject) => {
       style.addEventListener("load", resolve, { once: true });
@@ -436,7 +443,7 @@
 
     const scriptPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = "/assets/edit.js?v=20261205-2";
+      script.src = "/assets/edit.js?v=20261205-3";
       script.async = true;
       script.addEventListener("load", resolve, { once: true });
       script.addEventListener("error", () => reject(new Error("编辑模式加载失败")), { once: true });
@@ -456,6 +463,7 @@
   async function startEditing() {
     if (!state.loaded || state.editing || state.loadingEditor) return;
     state.loadingEditor = true;
+    syncEditButton(false);
     setStatus("");
 
     const slowTimer = window.setTimeout(() => setLoadingVisual(true), 100);
@@ -493,6 +501,14 @@
       throw new Error(data && data.error ? data.error : "请求失败");
     }
     return data;
+  }
+
+  function toggleEditing() {
+    if (state.editing) {
+      window.NavigationEditor?.exit?.();
+      return;
+    }
+    startEditing();
   }
 
   async function load() {
@@ -555,7 +571,7 @@
     }
   });
   window.addEventListener("scroll", updateBackToTop, { passive: true });
-  elements.editButton.addEventListener("click", startEditing);
+  elements.editButton.addEventListener("click", toggleEditing);
   elements.logout.addEventListener("click", async () => {
     if (isDirty() && !window.confirm("还有未保存的导航更改，确定退出吗？")) return;
     elements.logout.disabled = true;
