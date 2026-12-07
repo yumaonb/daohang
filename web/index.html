@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>__SITE_TITLE__</title>
-  <link rel="stylesheet" href="/assets/app.css?v=20261205-7">
+  <link rel="stylesheet" href="/assets/app.css?v=20261207-1">
   <link rel="stylesheet" href="/assets/toast.css?v=20261205-3">
   <script src="/assets/toast.js?v=20261205-2" defer></script>
   <script src="/assets/index.js?v=20261205-6" defer></script>
@@ -13,6 +13,11 @@
 <body class="app-page">
   <header class="app-header">
     <div class="header-inner">
+      <nav class="header-actions" aria-label="页面操作">
+        <button class="button button-ghost edit-mode-trigger" id="edit-mode-button" type="button" title="编辑导航" aria-label="编辑导航" aria-pressed="false">编辑导航</button>
+        <a class="header-link" href="/settings">设置</a>
+        <button class="button button-ghost" id="logout-button" type="button">退出登录</button>
+      </nav>
       <div class="header-start">
         <button class="category-menu-trigger" id="category-menu-button" type="button" title="分类导航" aria-label="打开分类导航" aria-controls="category-sidebar" aria-expanded="false">
           <svg class="header-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -22,11 +27,6 @@
           </svg>
         </button>
       </div>
-      <nav class="header-actions" aria-label="页面操作">
-        <button class="button button-ghost edit-mode-trigger" id="edit-mode-button" type="button" title="编辑导航" aria-label="编辑导航" aria-pressed="false">编辑导航</button>
-        <a class="header-link" href="/settings">设置</a>
-        <button class="button button-ghost" id="logout-button" type="button">退出登录</button>
-      </nav>
     </div>
   </header>
 

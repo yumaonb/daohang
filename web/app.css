@@ -207,10 +207,12 @@ textarea:focus-visible {
 }
 
 .category-menu-trigger:hover,
+.category-menu-trigger:active,
 .category-menu-trigger[aria-expanded="true"] {
   color: var(--primary);
   background: var(--surface);
   box-shadow: none;
+  transform: none;
 }
 
 .header-icon {
@@ -282,7 +284,7 @@ textarea:focus-visible {
 .category-sidebar {
   position: fixed;
   top: 64px;
-  left: 0;
+  right: 0;
   z-index: 66;
   display: flex;
   width: min(220px, calc(100vw - 44px));
@@ -290,13 +292,13 @@ textarea:focus-visible {
   flex-direction: column;
   overflow: hidden;
   border: 1px solid #d8e2f0;
-  border-left: 0;
-  border-radius: 0 10px 10px 0;
-  padding: 8px 8px 8px 10px;
+  border-right: 0;
+  border-radius: 10px 0 0 10px;
+  padding: 8px 10px 8px 8px;
   background: rgba(255, 255, 255, 0.98);
   box-shadow:
-    12px 16px 42px rgba(21, 54, 108, 0.14),
-    2px 2px 8px rgba(21, 54, 108, 0.04);
+    -12px 16px 42px rgba(21, 54, 108, 0.14),
+    -2px 2px 8px rgba(21, 54, 108, 0.04);
   backdrop-filter: blur(12px);
 }
 
