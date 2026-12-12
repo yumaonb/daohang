@@ -46,7 +46,12 @@ test("build fingerprints assets and rewrites static and dynamic references", asy
   assert.doesNotMatch(html, /\/assets\/settings\.[a-f0-9]{16}\.(?:js|css)/);
   assert.doesNotMatch(indexJs, /\?v=/);
   assert.match(html, /<script src="\/config\.js" defer><\/script>/);
-  assert.match(html, /自托管导航页/);
+  assert.match(html, /<title>加载中<\/title>/);
+  assert.match(html, /class="skeleton skeleton-page-title"/);
+
+  const login = await readFile(path.join(output, "login.html"), "utf8");
+  assert.match(login, /<title>访问验证<\/title>/);
+  assert.doesNotMatch(login, /自托管导航页|\/api\/site/);
 
   const config = await readFile(path.join(output, "config.js"), "utf8");
   assert.match(config, /"apiBase":"https:\/\/api\.example\.com"/);

@@ -993,6 +993,14 @@ body.settings-modal-open #app-toast-stack {
   animation: skeleton-shimmer 1.35s ease-in-out infinite;
 }
 
+.skeleton-page-title {
+  display: inline-block;
+  width: min(240px, 60vw);
+  height: 1.15em;
+  border-radius: 6px;
+  vertical-align: middle;
+}
+
 .categories {
   display: grid;
   gap: 30px;

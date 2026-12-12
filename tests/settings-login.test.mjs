@@ -54,22 +54,20 @@ function setup(script, { ids = [], requestJSON, fetch, cacheState = {} } = {}) {
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-test("login consumes camelCase public metadata and redirects passwordless sites without fetching navigation", async () => {
+test("login page does not request public metadata before login", async () => {
   const app = setup("login", {
     ids: ["login-form", "password", "login-button", "status"],
     requestJSON: () => ({ siteTitle: "新导航", passwordEnabled: false })
   });
   await settle();
-  assert.equal(app.document.title, "新导航 · 访问验证");
-  assert.deepEqual(app.redirects, ["/"]);
-  assert.deepEqual(app.requests.map(({ url }) => url), ["/api/site"]);
+  assert.equal(app.requests.length, 0);
+  assert.deepEqual(app.redirects, []);
 });
 
-test("password-enabled login uses NavAPI.fetch and remains usable after metadata failure", async () => {
+test("login posts immediately without waiting for metadata and redirects on success", async () => {
   const calls = [];
   const app = setup("login", {
     ids: ["login-form", "password", "login-button", "status"],
-    requestJSON: () => { throw new Error("offline metadata"); },
     fetch: async (url, options) => { calls.push({ url, options }); return { ok: true }; }
   });
   app.elements.password.value = "secret";
@@ -77,6 +75,20 @@ test("password-enabled login uses NavAPI.fetch and remains usable after metadata
   assert.equal(calls[0].url, "/api/login");
   assert.equal(JSON.parse(calls[0].options.body).password, "secret");
   assert.deepEqual(app.redirects, ["/"]);
+});
+
+test("passwordless sites redirect home only after the login endpoint confirms", async () => {
+  const app = setup("login", {
+    ids: ["login-form", "password", "login-button", "status"],
+    fetch: async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ error: "访问密码未启用" })
+    })
+  });
+  await app.elements["login-form"].dispatch("submit");
+  assert.deepEqual(app.redirects, ["/"]);
+  assert.equal(app.toasts.length, 0);
 });
 
 test("login password visibility toggle switches input type and accessible label", async () => {

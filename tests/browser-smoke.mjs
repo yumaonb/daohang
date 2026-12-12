@@ -93,13 +93,35 @@ export async function runSmoke(preview, playwright, executablePath) {
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (message) => { if (message.type() === "error" && /Content Security Policy/.test(message.text())) errors.push(message.text()); });
   let dataRequests = 0;
-  page.on("request", (request) => { if (new URL(request.url()).pathname === "/api/data") dataRequests++; });
+  let siteRequests = 0;
+  page.on("request", (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname === "/api/data") dataRequests++;
+    if (pathname === "/api/site") siteRequests++;
+  });
   try {
     await page.goto(preview.url);
     await page.waitForURL("**/login");
+    assert.equal(siteRequests, 0, "Login page must not fetch site metadata");
+    let releaseSiteResponse;
+    let notifySiteRequest;
+    const siteRequestStarted = new Promise((resolve) => { notifySiteRequest = resolve; });
+    await page.route("**/api/site", async (route) => {
+      notifySiteRequest();
+      await new Promise((resolve) => { releaseSiteResponse = resolve; });
+      await route.continue();
+    });
     await page.locator("#password").fill(password);
     await page.locator("#login-button").click();
     await page.waitForURL(preview.url + "/");
+    await siteRequestStarted;
+    assert.equal(await page.title(), "加载中");
+    assert.equal(await page.locator(".skeleton-page-title").count(), 1);
+    await page.locator(".bookmark-name").first().waitFor();
+    assert.equal(await page.title(), "加载中", "Navigation data must load independently of site-title metadata");
+    releaseSiteResponse();
+    await page.waitForFunction(() => document.title === "Local Navigation" &&
+      document.querySelector(".heading-copy h1")?.textContent === "Local Navigation");
     await page.locator(".bookmark-name").first().waitFor();
     assert.equal(await page.title(), "Local Navigation");
     await page.goto(preview.url + "/settings");

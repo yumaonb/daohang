@@ -922,9 +922,12 @@
     if (!state.cleared && !state.editing) load();
   });
   window.NavAPI.site().then((site) => {
-    if (typeof site?.siteTitle === "string" && site.siteTitle.trim()) {
-      document.title = site.siteTitle;
-      document.querySelector(".heading-copy h1").textContent = site.siteTitle;
+    const title = typeof site?.siteTitle === "string" ? site.siteTitle.trim() : "";
+    if (title) {
+      document.title = title;
+      const heading = document.querySelector(".heading-copy h1");
+      heading.textContent = title;
+      heading.removeAttribute("aria-busy");
     }
     if (typeof site?.passwordEnabled === "boolean") elements.logout.hidden = !site.passwordEnabled;
   }).catch(() => {});

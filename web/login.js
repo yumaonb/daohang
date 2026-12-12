@@ -11,31 +11,6 @@
   const maxDifficulty = 32;
   let pendingChallenge = null;
   let busy = false;
-  let redirectFromLogin = false;
-
-  function applySiteMetadata(site) {
-    if (!site || typeof site !== "object") return;
-    if (typeof site.siteTitle === "string" && site.siteTitle.trim()) {
-      document.title = site.siteTitle.trim() + " · 访问验证";
-    }
-    if (site.passwordEnabled === false) {
-      redirectFromLogin = true;
-      window.location.replace("/");
-    }
-  }
-
-  async function loadSiteMetadata() {
-    try {
-      applySiteMetadata(await window.NavAPI.requestJSON("/api/site", {
-        headers: { Accept: "application/json" }
-      }));
-    } catch {
-      // Metadata is optional; login remains usable if the endpoint is unavailable.
-    }
-  }
-
-  const siteMetadataPromise = loadSiteMetadata();
-
   if (passwordToggle) {
     passwordToggle.addEventListener("pointerdown", (event) => {
       if (event.isPrimary) event.preventDefault();
@@ -163,7 +138,7 @@
     } catch {
       // 非 JSON 响应沿用默认提示。
     }
-    return { ok: false, message, challenge };
+    return { ok: false, message, challenge, status: response.status };
   }
 
   form.addEventListener("submit", async (event) => {
@@ -183,9 +158,6 @@
     const password = passwordInput.value;
 
     try {
-      await siteMetadataPromise;
-      if (redirectFromLogin) return;
-
       const challenge = pendingChallenge;
       pendingChallenge = null;
       let proof = null;
@@ -201,6 +173,11 @@
       const result = await postLogin(password, proof);
       if (result.ok) {
         pendingChallenge = null;
+        window.location.replace("/");
+        return;
+      }
+
+      if (result.status === 400 && result.message === "访问密码未启用") {
         window.location.replace("/");
         return;
       }
