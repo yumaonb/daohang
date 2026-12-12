@@ -774,7 +774,10 @@
         return;
       }
       elements.categories.replaceChildren();
-      setStatus("加载失败，请刷新页面后重试", "error");
+      const message = error instanceof TypeError
+        ? "导航数据请求失败，浏览器无法读取后端响应，请检查网络或跨域配置。"
+        : error.message || "导航加载失败，请刷新页面后重试";
+      setStatus(message, "error");
     } finally {
       elements.categories.removeAttribute("aria-busy");
       elements.refresh.classList.remove("is-loading");
