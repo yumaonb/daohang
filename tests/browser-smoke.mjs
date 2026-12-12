@@ -36,14 +36,24 @@ export async function startPreview() {
   const output = path.join(root, "dist", "pages");
   const headers = await readFile(path.join(output, "_headers"), "utf8");
   const csp = headers.match(/Content-Security-Policy: (.+)/)[1];
-  const routes = new Map((await readFile(path.join(output, "_redirects"), "utf8")).trim().split("\n").map((line) => line.split(" ").slice(0, 2)));
   const server = createServer(async (request, response) => {
     try {
       const pathname = new URL(request.url, "http://localhost").pathname;
-      const name = routes.get(pathname) || pathname;
-      const target = path.resolve(output, "." + name);
-      if (!target.startsWith(output + path.sep)) throw new Error("outside output");
-      const data = await readFile(target);
+      const candidates = pathname === "/" ? ["/index.html"] : [`${pathname}.html`, pathname];
+      let target;
+      let data;
+      for (const name of candidates) {
+        const candidate = path.resolve(output, "." + name);
+        if (!candidate.startsWith(output + path.sep)) throw new Error("outside output");
+        try {
+          data = await readFile(candidate);
+          target = candidate;
+          break;
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+        }
+      }
+      if (!data) throw new Error("not found");
       const type = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8" }[path.extname(target)];
       response.writeHead(200, { "Content-Type": type || "application/octet-stream", "Content-Security-Policy": csp, "Cache-Control": "no-store" });
       response.end(data);
@@ -103,7 +113,29 @@ export async function runSmoke(preview, playwright, executablePath) {
     const beforeReload = dataRequests;
     await page.reload();
     await page.locator(".bookmark-name").first().waitFor();
-    assert.equal(dataRequests, beforeReload, "Fresh persisted data should avoid another navigation GET");
+    assert.equal(dataRequests, beforeReload + 1, "Page entry must validate the session with the protected navigation API");
+    await context.clearCookies();
+    let releaseDataResponse;
+    let notifyDataRequest;
+    const dataRequestStarted = new Promise((resolve) => { notifyDataRequest = resolve; });
+    await page.route("**/api/data", async (route) => {
+      notifyDataRequest();
+      await new Promise((resolve) => { releaseDataResponse = resolve; });
+      await route.continue();
+    });
+    await page.goto(preview.url);
+    await dataRequestStarted;
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await page.waitForTimeout(100);
+    assert.equal(await page.locator(".bookmark-name").count(), 0, "Cache events must not reveal navigation before session validation");
+    releaseDataResponse();
+    await page.waitForURL("**/login");
+    assert.equal(await page.locator(".bookmark-name").count(), 0, "Cached navigation must not be displayed without a valid session");
+    await page.unroute("**/api/data");
+    await page.locator("#password").fill(password);
+    await page.locator("#login-button").click();
+    await page.waitForURL(preview.url + "/");
+    await page.locator(".bookmark-name").first().waitFor();
     await page.locator("#edit-mode-button").click();
     await page.waitForFunction(() => document.body.classList.contains("is-editing"));
     await page.locator(".bookmark-name-input").first().fill("Edited in browser");

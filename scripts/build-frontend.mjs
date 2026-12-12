@@ -115,7 +115,10 @@ async function buildFrontend({ root = ROOT, outputDir = path.join(root, "dist", 
       .replaceAll("__SITE_TITLE__", DEFAULT_TITLE);
     const configScript = '  <script src="/config.js" defer></script>\n';
     const html = text.replace(/(?=<script\b)/i, configScript);
-    await writeFile(path.join(resolvedOutput, page), html);
+    const outputPage = route === "/" ? page : `${route.slice(1)}.html`;
+    const outputPath = path.join(resolvedOutput, outputPage);
+    await mkdir(path.dirname(outputPath), { recursive: true });
+    await writeFile(outputPath, html);
   }
 
   const config = {
@@ -125,8 +128,6 @@ async function buildFrontend({ root = ROOT, outputDir = path.join(root, "dist", 
   await writeFile(path.join(resolvedOutput, "config.js"), `window.NAV_CONFIG = Object.freeze(${JSON.stringify(config)});\n`);
   await writeFile(path.join(resolvedOutput, "404.html"), "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"robots\" content=\"noindex\"><title>Not found</title><h1>Not found</h1></html>\n");
   await writeFile(path.join(resolvedOutput, "_headers"), headersFile(apiOrigin(normalizedApiBase)));
-  const redirectLines = [...ROUTES].map(([route, page]) => `${route} /${page} 200`);
-  await writeFile(path.join(resolvedOutput, "_redirects"), `${redirectLines.join("\n")}\n`);
   return { outputDir: resolvedOutput, files: source.size, assets: assets.size };
 }
 

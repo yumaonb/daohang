@@ -96,21 +96,27 @@ test("settings modal has separate categories and fixed responsive scrolling", as
 test("current HTML scripts exist and execute config before api, cache, and page scripts", async (t) => {
   const root = await fixture(t);
   const { outputDir } = await buildFrontend({ root });
-  for (const page of ["index.html", "login.html", "settings.html", "settings-site.html", "settings-devices.html"]) {
-    const original = await readFile(path.join(root, "web", page), "utf8");
-    assert.doesNotMatch(original, /src="\/(?:assets\/)?config\.js"/, `${page}: config is build-injected only`);
-    const html = await readFile(path.join(outputDir, page), "utf8");
+  const pages = [
+    ["index.html", "index.html", "index"],
+    ["login.html", "login.html", "login"],
+    ["settings.html", "settings.html", "settings"],
+    ["settings-site.html", "settings/site.html", "settings"],
+    ["settings-devices.html", "settings/devices.html", "settings"]
+  ];
+  for (const [sourcePage, outputPage, entry] of pages) {
+    const original = await readFile(path.join(root, "web", sourcePage), "utf8");
+    assert.doesNotMatch(original, /src="\/(?:assets\/)?config\.js"/, `${sourcePage}: config is build-injected only`);
+    const html = await readFile(path.join(outputDir, outputPage), "utf8");
     const scripts = [...html.matchAll(/<script\b[^>]*src="([^"]+)"[^>]*><\/script>/g)].map((match) => ({ tag: match[0], url: match[1] }));
-    assert.equal(scripts.length, [...original.matchAll(/<script\b/g)].length + 1, page);
-    assert.equal(scripts[0].url, "/config.js", page);
-    assert.match(scripts[1].url, /^\/assets\/api\.[a-f0-9]{16}\.js$/, page);
-    assert.match(scripts[2].url, /^\/assets\/navigation-cache\.[a-f0-9]{16}\.js$/, page);
-    const entry = page === "index.html" ? "index" : page === "login.html" ? "login" : "settings";
-    assert.match(scripts.at(-1).url, new RegExp(`^/assets/${entry}\\.[a-f0-9]{16}\\.js$`), page);
+    assert.equal(scripts.length, [...original.matchAll(/<script\b/g)].length + 1, outputPage);
+    assert.equal(scripts[0].url, "/config.js", outputPage);
+    assert.match(scripts[1].url, /^\/assets\/api\.[a-f0-9]{16}\.js$/, outputPage);
+    assert.match(scripts[2].url, /^\/assets\/navigation-cache\.[a-f0-9]{16}\.js$/, outputPage);
+    assert.match(scripts.at(-1).url, new RegExp(`^/assets/${entry}\\.[a-f0-9]{16}\\.js$`), outputPage);
     for (const { tag, url } of scripts) {
-      assert.match(tag, /\bdefer\b/, `${page}: ordered deferred execution`);
-      assert.doesNotMatch(tag, /\basync\b/, page);
-      assert.ok((await readFile(path.join(outputDir, url.slice(1)))).length > 0, `${page}: missing ${url}`);
+      assert.match(tag, /\bdefer\b/, `${outputPage}: ordered deferred execution`);
+      assert.doesNotMatch(tag, /\basync\b/, outputPage);
+      assert.ok((await readFile(path.join(outputDir, url.slice(1)))).length > 0, `${outputPage}: missing ${url}`);
     }
   }
 });
@@ -154,15 +160,14 @@ test("CSP permits existing dynamic styles without allowing inline scripts or bro
   assert.match(edit, /\.style\./);
 });
 
-test("emits only explicit backend routes and a not-found document", async (t) => {
+test("emits clean-URL page files without rewrite redirects", async (t) => {
   const root = await fixture(t);
   await buildFrontend({ root });
   const output = path.join(root, "dist", "pages");
-  const redirects = await readFile(path.join(output, "_redirects"), "utf8");
-  for (const route of ["/ /index.html", "/login /login.html", "/settings /settings.html", "/settings/site /settings-site.html", "/settings/devices /settings-devices.html"]) {
-    assert.ok(redirects.includes(route));
+  for (const page of ["index.html", "login.html", "settings.html", "settings/site.html", "settings/devices.html"]) {
+    assert.ok((await readFile(path.join(output, page))).length > 0, `Missing ${page}`);
   }
-  assert.doesNotMatch(redirects, /\*|\/\*\*/);
+  await assert.rejects(readFile(path.join(output, "_redirects")), { code: "ENOENT" });
   assert.match(await readFile(path.join(output, "404.html"), "utf8"), /Not found/);
 });
 

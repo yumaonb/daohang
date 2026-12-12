@@ -28,6 +28,7 @@
     saved: { categories: [] },
     draft: { categories: [] },
     loaded: false,
+    sessionVerified: false,
     editing: false,
     loadingEditor: false,
     editorPromise: null,
@@ -752,6 +753,7 @@
 
   async function load(force = false, notify = false) {
     if (state.editing) return;
+    const verifySession = force || !state.sessionVerified;
     const firstLoad = !state.loaded;
     elements.categories.setAttribute("aria-busy", "true");
     if (firstLoad) elements.categories.replaceChildren(createNavigationSkeleton());
@@ -759,7 +761,8 @@
     elements.refresh.classList.add("is-loading");
     elements.refresh.setAttribute("aria-busy", "true");
     try {
-      const data = await window.NavData.load({ force });
+      const data = await window.NavData.load({ force: verifySession });
+      state.sessionVerified = true;
       adoptNavigation(data);
       setStatus("");
       if (notify) window.AppToast.show("导航已刷新", "success");
@@ -896,6 +899,7 @@
 
   window.NavData.subscribe((event) => {
     if (event.type === "updated" && event.data) {
+      if (!state.sessionVerified) return;
       if (!state.editing) adoptNavigation(event.data);
       else if (event.reason !== "save" && window.NavData.getStatus().etag !== state.editETag) {
         window.AppToast.show("服务器导航已更新，当前编辑内容未被替换；保存时将检查冲突。", "error");
@@ -929,5 +933,5 @@
   initSettingsModal();
   syncChrome();
   updateBackToTop();
-  load();
+  load(true);
 })();
