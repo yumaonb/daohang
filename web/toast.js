@@ -7,9 +7,12 @@
   const MAX_STACK = 5;
   const DURATION = {
     success: 3500,
+    info: 4500,
     error: 6000
   };
   const ICONS = {
+    info:
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg>',
     success:
       '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm4.6 7.3-5.4 5.4a1 1 0 0 1-1.4 0l-2.4-2.4 1.4-1.4 1.7 1.7 4.7-4.7Z"/></svg>',
     error:
@@ -88,7 +91,7 @@
     const text = String(message || "").trim();
     if (!text) return;
 
-    const type = kind === "error" ? "error" : "success";
+    const type = kind === "error" ? "error" : kind === "info" ? "info" : "success";
     const settings = options || {};
     const requestedDuration = Number(settings.duration);
     const duration =

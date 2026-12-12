@@ -322,19 +322,22 @@ button:disabled:hover,
 }
 
 .field-switch {
-  flex-direction: row;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   column-gap: 0.75rem;
   row-gap: 0.4rem;
 }
 
 .field-switch > span {
-  margin-right: auto;
+  min-width: 0;
 }
 
 .field-switch small {
-  flex-basis: 100%;
+  grid-column: 1 / -1;
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .switch {
@@ -413,6 +416,55 @@ button:disabled:hover,
   border-radius: var(--radius);
   padding: clamp(1rem, 2.4vw, 1.45rem);
   background: var(--surface);
+}
+
+.settings-modal .settings-main {
+  width: 100%;
+  margin: 0;
+  padding: 22px 24px;
+}
+
+.settings-modal .settings-panel {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.settings-modal .cache-settings {
+  margin-top: 22px;
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+
+.settings-modal .settings-form {
+  max-width: none;
+}
+
+.settings-modal .right-drawer {
+  z-index: 1100;
+}
+
+@media (max-width: 600px) {
+  .settings-modal .settings-main {
+    padding: 18px 16px 22px;
+  }
+}
+
+.cache-settings {
+  margin-top: 1rem;
+}
+
+.cache-settings h1 {
+  margin: 0 0 1rem;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.cache-actions {
+  display: flex;
+  margin-top: 1rem;
 }
 
 .settings-panel-head {

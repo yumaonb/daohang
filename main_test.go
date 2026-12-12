@@ -815,10 +815,19 @@ func TestAPIProtectionLoginAndAtomicSaves(t *testing.T) {
 		t.Fatalf("config save failed: %d %s", w.Code, w.Body.String())
 	}
 
+	baseline := httptest.NewRequest(http.MethodGet, origin+"/api/data", nil)
+	baseline.AddCookie(sessionCookie)
+	baselineResponse := httptest.NewRecorder()
+	handler.ServeHTTP(baselineResponse, baseline)
+	if baselineResponse.Code != http.StatusOK || baselineResponse.Header().Get("ETag") == "" {
+		t.Fatalf("navigation baseline failed: %d %s", baselineResponse.Code, baselineResponse.Body.String())
+	}
+
 	navBody := `{"categories":[{"name":"工具","bookmarks":[{"name":"Example","url":"https://example.com","description":"示例站点介绍","icon":"home"}]}]}`
 	req = httptest.NewRequest(http.MethodPost, origin+"/api/save", strings.NewReader(navBody))
 	req.Header.Set("Origin", origin)
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("If-Match", baselineResponse.Header().Get("ETag"))
 	req.AddCookie(sessionCookie)
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, req)

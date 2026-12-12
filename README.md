@@ -98,6 +98,62 @@ SITE_ORIGINS=https://nav.example.com,https://backup.example.com
 5. 不要绕过反向代理直接暴露应用端口。公网来源必须使用 HTTPS。
 6. 建议在反向代理层限制登录请求速率和并发连接数，以应对多个 IP 的分布式尝试。
 
+## 可选：Cloudflare Pages 静态前端
+
+默认单体部署仍然可用：Go 二进制继续提供嵌入式页面和 API。Pages 是可选的独立前端构建，产物只写入 `dist/pages/`，不要把仓库根目录作为 Pages 发布目录。构建只读取 `web/` 中 allowlist 内的 HTML、CSS、JavaScript，不会复制 `data/`、`.env`、Go 文件或其他仓库内容。构建时的 API 地址是公开配置，不得放入密码、token 或其他秘密。
+
+需要 Node.js 20 或更高版本（脚本只使用 Node 内置模块）。在仓库根目录运行：
+
+```bash
+# 默认同源 API，适用于静态站和 API 共用 origin 的部署
+node scripts/build-frontend.mjs
+
+# 分离部署：让浏览器直接访问可公开解析且有有效 HTTPS 证书的 Go API
+node scripts/build-frontend.mjs --api-base=https://api.example.com
+
+# 也可通过 Pages 环境变量配置，命令行 --api-base 优先
+API_BASE=https://api.example.com node scripts/build-frontend.mjs
+```
+
+在 Cloudflare Pages 项目中，将构建输出目录设置为 `dist/pages`，构建命令设置为 `node scripts/build-frontend.mjs`，再设置可选的公开环境变量 `API_BASE=https://api.example.com`；也可以直接在命令中使用 `--api-base`，命令行参数优先于环境变量。省略两者时生成同源 API 配置。也可在本地构建后用 Wrangler 发布该目录：
+
+```bash
+npx wrangler pages deploy dist/pages --project-name=YOUR_PAGES_PROJECT
+```
+
+`API_BASE` 仅用于构建，不读取服务器 `.env` 文件；显式传入 `--api-base=` 可覆盖已有环境变量并恢复同源。`/config.js` 由静态构建生成并在共享脚本之前注入，源 HTML 无需引用它；单体部署没有此文件时由 API 客户端默认使用同源地址。
+
+前端域名和 API 必须分别配置并使用 HTTPS；玩客云 API 必须能由用户浏览器直接访问，Pages 不会代理、公开或打通内网 API。当前前端已统一使用可配置 API 基址和凭据请求，Go 后端已实现凭据 CORS/OPTIONS、ETag 条件读取和版本冲突保护。部署时在 `SITE_ORIGINS` 精确允许 Pages 的浏览器来源，并确认后端部署和防火墙/反向代理可达后再切换前端。
+
+建议使用同一注册域下的 HTTPS 子域，例如 `nav.example.com` 和 `api.example.com`。它们是不同 origin，前端请求仍需要 API 正确配置 CORS 和 credentials；同站点子域通常不因跨 origin 本身就要求扩大 Cookie Domain。若使用 `pages.dev` 与另一个站点的 API，则可能受浏览器第三方 Cookie 策略影响，不能假定 `SameSite=None` 可绕过浏览器限制。登录仍由 API 的 HttpOnly 会话 Cookie 和服务器鉴权控制。详见 [Fetch credentials/CORS](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#including_credentials) 与 [Cloudflare Pages headers](https://developers.cloudflare.com/pages/configuration/headers/) 文档。
+
+构建会在 `config.js` 写入 API 基址和脚本可用的指纹资源名；该文件不含秘密并要求每次重新验证。HTML 同样重新验证，指纹 CSS/JS 使用一年 immutable 缓存。产物显式映射 `/`、`/login`、`/settings`、`/settings/site`、`/settings/devices`，并带有 `404.html`；未知路径不会回退到首页。CSP 的 `connect-src` 只放行同源和配置的 API origin。运行时站点标题在静态 HTML 中使用“自托管导航页”默认值；管理配置里的标题不会因此被公开注入静态文件。
+
+上述五个入口路径均单独声明 `Cache-Control: public, max-age=0, must-revalidate`，不只依赖 `/*.html` 匹配；`/config.js` 同样重新验证。CSP 沿用单体模式的样式兼容策略 `style-src 'self' 'unsafe-inline'`，保留拖拽和提示动画中的动态样式；脚本仍限制为 `script-src 'self'`，不开放内联脚本或 `eval`。
+
+部署前可运行静态构建测试：
+
+```bash
+node --test tests/build-frontend.test.mjs
+node --test tests/settings-login.test.mjs tests/navigation-cache.test.cjs
+```
+
+`/api/site` 返回最小公开元数据 `siteTitle`、`passwordEnabled`，用于静态页标题和无密码登录跳转；不公开管理配置。站点设置加载、保存后使用服务器确认的 `config.site_title` 更新当前页面标题和品牌文字，其他页面下次加载时读取新标题。
+
+保存 `/api/save` 必须带读取时取得的 `If-Match` 版本：缺少版本返回 `428`，版本冲突返回 `412`，不会覆盖其他设备的新数据。成功响应包含服务器确认的规范化导航和新 ETag。更新后端时应同步发布新版嵌入式前端或 Pages 产物；旧编辑器需刷新后再保存。
+
+### 本机导航缓存
+
+- 设置页的“在此设备保留导航数据”默认关闭；关闭时只在页面内存中使用导航数据，开启后才在 IndexedDB 保留导航副本。
+- 稳定数据库 `navigation-cache` 中的固定键 `navigation/current` 最多保存一份当前快照。更新覆盖旧记录，不按版本、日期或构建创建历史副本；自动化测试连续保存 100 次后仍只有一条快照记录。
+- 当前快照的 UTF-8 序列化预算为 5 MiB；超限、配额不足或存储不可用时仍可在线读取和保存，界面提示未能保留本地副本，不将服务器成功保存误报为失败。
+- 成功检查后的 10 分钟内普通浏览复用有效副本；超时后进入或切回导航页再后台检查。手动刷新绕过间隔；使用 ETag/304 降低重复传输，不持续轮询。
+- “清除本机缓存”只清本应用的导航副本并使在途旧请求失效，不立即联网回填；下次明确打开或加载导航时再按设置重建。设置页本身不获取整份导航。
+- 关闭本机保留、退出、收到明确 401 或切换后端会清理私人副本，并向其他标签页同步失效。退出请求失败时，本机仍执行清理，但会提示服务端会话未确认撤销；存储清理报错时不会声称已经删除成功。
+- 本地副本不是正式数据或永久备份。浏览器可清理网站数据；设备离线时服务器无法立即撤回已保留的内容。正式数据仍在后端，超时本身不删除有效旧副本。
+
+上述应用数据副本与静态资源 HTTP 缓存分开管理；当前不使用 Service Worker 或 Cache Storage，也不为每次保存创建新的缓存容器。
+
 ## 数据与备份
 
 首次运行会自动创建 `data/`：

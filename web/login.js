@@ -3,6 +3,7 @@
 
   const form = document.getElementById("login-form");
   const passwordInput = document.getElementById("password");
+  const passwordToggle = document.getElementById("password-toggle-button");
   const button = document.getElementById("login-button");
   const status = document.getElementById("status");
   const encoder = new TextEncoder();
@@ -10,17 +11,50 @@
   const maxDifficulty = 32;
   let pendingChallenge = null;
   let busy = false;
+  let redirectFromLogin = false;
+
+  function applySiteMetadata(site) {
+    if (!site || typeof site !== "object") return;
+    if (typeof site.siteTitle === "string" && site.siteTitle.trim()) {
+      document.title = site.siteTitle.trim() + " · 访问验证";
+    }
+    if (site.passwordEnabled === false) {
+      redirectFromLogin = true;
+      window.location.replace("/");
+    }
+  }
+
+  async function loadSiteMetadata() {
+    try {
+      applySiteMetadata(await window.NavAPI.requestJSON("/api/site", {
+        headers: { Accept: "application/json" }
+      }));
+    } catch {
+      // Metadata is optional; login remains usable if the endpoint is unavailable.
+    }
+  }
+
+  const siteMetadataPromise = loadSiteMetadata();
+
+  if (passwordToggle) {
+    passwordToggle.addEventListener("pointerdown", (event) => {
+      if (event.isPrimary) event.preventDefault();
+    });
+    passwordToggle.addEventListener("click", () => {
+      const visible = passwordInput.type === "password";
+      passwordInput.type = visible ? "text" : "password";
+      const label = visible ? "隐藏密码" : "显示密码";
+      passwordToggle.setAttribute("aria-label", label);
+      passwordToggle.setAttribute("title", label);
+      passwordToggle.setAttribute("aria-pressed", visible ? "true" : "false");
+    });
+  }
 
   function showError(message) {
     const text = String(message || "登录失败，请检查密码后重试。");
-    if (window.AppToast && typeof window.AppToast.show === "function") {
-      window.AppToast.show(text, "error");
-      status.textContent = "";
-      status.className = "status";
-      return;
-    }
-    status.textContent = text;
-    status.className = "status error";
+    window.AppToast.show(text, "error");
+    status.textContent = "";
+    status.className = "status";
   }
 
   function parseChallenge(value) {
@@ -103,7 +137,7 @@
       body.proof = proof.proof;
     }
 
-    const response = await fetch("/api/login", {
+    const response = await window.NavAPI.fetch("/api/login", {
       method: "POST",
       credentials: "same-origin",
       cache: "no-store",
@@ -149,6 +183,9 @@
     const password = passwordInput.value;
 
     try {
+      await siteMetadataPromise;
+      if (redirectFromLogin) return;
+
       const challenge = pendingChallenge;
       pendingChallenge = null;
       let proof = null;
@@ -185,4 +222,5 @@
       }
     }
   });
+
 })();

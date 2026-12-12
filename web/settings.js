@@ -2,6 +2,7 @@
   "use strict";
 
   const SESSION_DRAWER_MOTION = 220;
+  let titleRevision = 0;
 
   function element(tag, className, text) {
     const node = document.createElement(tag);
@@ -20,41 +21,116 @@
   }
 
   function setStatus(node, message, kind) {
-    if (!node) return;
-    const text = message || "";
-    const isResult = kind === "success" || kind === "error";
-    const canToast = window.AppToast && typeof window.AppToast.show === "function";
-
-    if (isResult && text && canToast) {
-      window.AppToast.show(text, kind);
+    if (node) {
       node.textContent = "";
       node.className = "status";
-      return;
     }
-
-    node.textContent = text;
-    node.className = kind ? "status " + kind : "status";
+    if (message) window.AppToast.show(message, kind || "info");
   }
 
   async function requestJSON(url, options) {
-    const response = await fetch(url, Object.assign({
-      credentials: "same-origin",
-      cache: "no-store"
-    }, options || {}));
-    if (response.status === 401) {
-      window.location.replace("/login");
-      throw new Error("unauthorized");
-    }
-    let data = null;
+    return window.NavAPI.requestJSON(url, options);
+  }
+
+  function applySiteMetadata(site) {
+    if (!site || typeof site !== "object" || typeof site.siteTitle !== "string" || !site.siteTitle.trim()) return;
+    const title = site.siteTitle.trim();
+    document.querySelectorAll(".brand strong, .topbar-brand strong").forEach((node) => {
+      node.textContent = title;
+    });
+    const page = document.querySelector(".topbar-page")?.textContent.trim();
+    document.title = page ? page + " · " + title : title;
+  }
+
+  async function loadSiteMetadata() {
+    const revision = titleRevision;
     try {
-      data = await response.json();
+      const site = await window.NavAPI.requestJSON("/api/site", {
+        headers: { Accept: "application/json" }
+      });
+      if (revision === titleRevision) applySiteMetadata(site);
     } catch {
-      data = null;
+      // Keep the safe static title when public metadata is unavailable.
     }
-    if (!response.ok) {
-      throw new Error(data && data.error ? data.error : "请求失败");
+  }
+
+  function initNavigationCache() {
+    const toggle = document.getElementById("navigation-cache-enabled");
+    const clearButton = document.getElementById("clear-navigation-cache");
+    const status = document.getElementById("navigation-cache-status");
+    if (!toggle || !clearButton || !status || !window.NavData) return;
+
+    let busy = false;
+    let lastWarning = "";
+
+    function storageWarning(state) {
+      if (state.storageError?.code === "CACHE_TOO_LARGE") {
+        return "导航超过 5 MiB 本机缓存上限，仍可在线使用。本地副本清理状态未确认。";
+      }
+      if (state.storageError || !state.storageAvailable) {
+        return "本机存储不可用，本地副本保留或清理状态未确认，导航仍可在线使用。";
+      }
+      return "";
     }
-    return data;
+
+    function refreshStatus() {
+      if (busy) return;
+      const state = window.NavData.getStatus();
+      toggle.checked = state.persistent;
+      const warning = storageWarning(state);
+      if (warning && warning !== lastWarning) setStatus(status, warning, "error");
+      lastWarning = warning;
+    }
+
+    function setBusy(value) {
+      busy = value;
+      toggle.disabled = value;
+      clearButton.disabled = value;
+    }
+
+    window.NavData.subscribe(refreshStatus);
+    window.addEventListener("focus", refreshStatus);
+    window.addEventListener("pageshow", refreshStatus);
+    refreshStatus();
+
+    toggle.addEventListener("change", async () => {
+      if (busy) return;
+      setBusy(true);
+      toggle.setAttribute("aria-busy", "true");
+      try {
+        await window.NavData.setPersistence(toggle.checked);
+        const state = window.NavData.getStatus();
+        toggle.checked = state.persistent;
+        const warning = storageWarning(state);
+        lastWarning = warning;
+        setStatus(status, warning || (state.persistent
+          ? "已开启本机保留导航数据。"
+          : "已关闭本机保留并清除本地副本。"), warning ? "error" : "success");
+      } catch (error) {
+        toggle.checked = window.NavData.isPersistent();
+        setStatus(status, "更新设置失败：" + error.message, "error");
+      } finally {
+        toggle.removeAttribute("aria-busy");
+        setBusy(false);
+      }
+    });
+
+    clearButton.addEventListener("click", async () => {
+      if (busy) return;
+      const stopBusy = window.AppToast.busy(clearButton, "清除中");
+      setBusy(true);
+      try {
+        await window.NavData.clear("settings");
+        const warning = storageWarning(window.NavData.getStatus());
+        lastWarning = warning;
+        setStatus(status, warning || "本机导航缓存已清除。下次进入导航页时才会重新加载。", warning ? "error" : "success");
+      } catch {
+        setStatus(status, "清除本机缓存失败，请重试。", "error");
+      } finally {
+        stopBusy();
+        setBusy(false);
+      }
+    });
   }
 
   function browserLabel(userAgent) {
@@ -241,6 +317,8 @@
         });
         if (config && typeof config.site_title === "string" && config.site_title) {
           titleInput.value = config.site_title;
+          titleRevision += 1;
+          applySiteMetadata({ siteTitle: config.site_title });
         }
       } catch (error) {
         if (error.message !== "unauthorized") {
@@ -262,7 +340,7 @@
 
       const stopBusy = window.AppToast.busy(saveButton, "保存中");
       try {
-        await requestJSON("/api/config", {
+        const config = await requestJSON("/api/config", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -270,6 +348,9 @@
           },
           body: JSON.stringify({ site_title: title })
         });
+        titleInput.value = config.site_title;
+        titleRevision += 1;
+        applySiteMetadata({ siteTitle: config.site_title });
         setStatus(status, "设置已保存并立即生效", "success");
       } catch (error) {
         if (error.message !== "unauthorized") {
@@ -519,6 +600,9 @@
       const session = state.activeSession;
       if (!session) return;
       const stopBusy = window.AppToast.busy(drawerAction, "下线中");
+      if (session.is_current) {
+        try { await window.NavData?.clear("self-revoke"); } catch { /* Attempt server revocation regardless. */ }
+      }
       try {
         await requestJSON("/api/sessions/revoke", {
           method: "POST",
@@ -529,6 +613,11 @@
           body: JSON.stringify({ session_id: session.session_id })
         });
         closeDrawer(true);
+        if (session.is_current) {
+          try { await window.NavData?.clear("self-revoke"); } catch { /* Keep the revoked session on the login path. */ }
+          window.location.replace("/login");
+          return;
+        }
         setStatus(status, "设备已下线", "success");
         await loadSessions(false);
       } catch (error) {
@@ -542,12 +631,22 @@
 
     async function logoutAll() {
       const stopBusy = window.AppToast.busy(drawerAction, "下线中");
+      let cacheCleared = false;
+      try {
+        await window.NavData.clear("logout-all");
+        const cache = window.NavData.getStatus();
+        cacheCleared = cache.storageAvailable && !cache.storageError;
+      } catch { /* Attempt server revocation even if local cleanup fails. */ }
       try {
         await requestJSON("/api/logout-all", { method: "POST" });
         window.location.replace("/login");
       } catch (error) {
-        if (error.message !== "unauthorized") {
-          setStatus(status, "退出所有设备失败，请稍后重试", "error");
+        if (error.status === 401 || error.message === "unauthorized") {
+          window.location.replace("/login");
+          return;
+        } else {
+          const cacheMessage = cacheCleared ? "本机缓存已清除" : "本机缓存清理未确认";
+          setStatus(status, cacheMessage + "，但服务端会话未确认撤销：" + error.message, "error");
         }
         stopBusy();
       }
@@ -572,6 +671,8 @@
   }
 
   initSidebar();
+  loadSiteMetadata();
+  initNavigationCache();
   initConfig();
   initSite();
   initSessions();

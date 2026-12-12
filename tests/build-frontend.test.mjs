@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { promisify } from "node:util";
+import { buildFrontend, cliArgs, parseApiBase } from "../scripts/build-frontend.mjs";
+
+const repo = path.resolve(import.meta.dirname, "..");
+const run = promisify(execFile);
+
+async function fixture(t) {
+  const root = await mkdtemp(path.join(os.tmpdir(), "nav-pages-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await cp(path.join(repo, "web"), path.join(root, "web"), { recursive: true });
+  await mkdir(path.join(root, "data"), { recursive: true });
+  await writeFile(path.join(root, ".env"), "PASSWORD_HASH=must-not-ship\n");
+  await writeFile(path.join(root, "data", "navigation.json"), "private-data");
+  return root;
+}
+
+test("build fingerprints assets and rewrites static and dynamic references", async (t) => {
+  const root = await fixture(t);
+  await buildFrontend({ root, apiBase: "https://api.example.com" });
+  const output = path.join(root, "dist", "pages");
+  const assets = await readdir(path.join(output, "assets"));
+  assert.ok(assets.length >= 10);
+  for (const name of assets) {
+    assert.match(name, /\.[a-f0-9]{16}\.(?:js|css)$/);
+    const baseName = name.replace(/\.[a-f0-9]{16}(?=\.(?:js|css)$)/, "");
+    const bytes = await readFile(path.join(output, "assets", name));
+    assert.equal(name, `${baseName.slice(0, baseName.lastIndexOf("."))}.${createHash("sha256").update(bytes).digest("hex").slice(0, 16)}${path.extname(baseName)}`);
+  }
+
+  const html = await readFile(path.join(output, "index.html"), "utf8");
+  const indexRef = html.match(/\/assets\/(index\.[a-f0-9]{16}\.js)/)?.[1];
+  assert.ok(indexRef);
+  const indexJs = await readFile(path.join(output, "assets", indexRef), "utf8");
+  assert.match(indexJs, /\/assets\/edit\.[a-f0-9]{16}\.js/);
+  assert.match(indexJs, /\/assets\/edit\.[a-f0-9]{16}\.css/);
+  assert.match(indexJs, /\/assets\/settings\.[a-f0-9]{16}\.js/);
+  assert.match(indexJs, /\/assets\/settings\.[a-f0-9]{16}\.css/);
+  assert.match(html, /id="settings-modal"/);
+  assert.doesNotMatch(html, /\/assets\/settings\.[a-f0-9]{16}\.(?:js|css)/);
+  assert.doesNotMatch(indexJs, /\?v=/);
+  assert.match(html, /<script src="\/config\.js" defer><\/script>/);
+  assert.match(html, /自托管导航页/);
+
+  const config = await readFile(path.join(output, "config.js"), "utf8");
+  assert.match(config, /"apiBase":"https:\/\/api\.example\.com"/);
+  assert.match(config, /"edit\.js":"edit\.[a-f0-9]{16}\.js"/);
+  assert.match(await readFile(path.join(output, "_headers"), "utf8"), /connect-src 'self' https:\/\/api\.example\.com/);
+  assert.match(await readFile(path.join(output, "_headers"), "utf8"), /style-src 'self' 'unsafe-inline'/);
+  assert.match(await readFile(path.join(output, "_headers"), "utf8"), /max-age=31536000, immutable/);
+});
+
+test("current HTML scripts exist and execute config before api, cache, and page scripts", async (t) => {
+  const root = await fixture(t);
+  const { outputDir } = await buildFrontend({ root });
+  for (const page of ["index.html", "login.html", "settings.html", "settings-site.html", "settings-devices.html"]) {
+    const original = await readFile(path.join(root, "web", page), "utf8");
+    assert.doesNotMatch(original, /src="\/(?:assets\/)?config\.js"/, `${page}: config is build-injected only`);
+    const html = await readFile(path.join(outputDir, page), "utf8");
+    const scripts = [...html.matchAll(/<script\b[^>]*src="([^"]+)"[^>]*><\/script>/g)].map((match) => ({ tag: match[0], url: match[1] }));
+    assert.equal(scripts.length, [...original.matchAll(/<script\b/g)].length + 1, page);
+    assert.equal(scripts[0].url, "/config.js", page);
+    assert.match(scripts[1].url, /^\/assets\/api\.[a-f0-9]{16}\.js$/, page);
+    assert.match(scripts[2].url, /^\/assets\/navigation-cache\.[a-f0-9]{16}\.js$/, page);
+    const entry = page === "index.html" ? "index" : page === "login.html" ? "login" : "settings";
+    assert.match(scripts.at(-1).url, new RegExp(`^/assets/${entry}\\.[a-f0-9]{16}\\.js$`), page);
+    for (const { tag, url } of scripts) {
+      assert.match(tag, /\bdefer\b/, `${page}: ordered deferred execution`);
+      assert.doesNotMatch(tag, /\basync\b/, page);
+      assert.ok((await readFile(path.join(outputDir, url.slice(1)))).length > 0, `${page}: missing ${url}`);
+    }
+  }
+});
+
+test("CLI uses API_BASE unless overridden, including an explicit same-origin override", async (t) => {
+  const root = await fixture(t);
+  await mkdir(path.join(root, "scripts"));
+  await cp(path.join(repo, "scripts", "build-frontend.mjs"), path.join(root, "scripts", "build-frontend.mjs"));
+  const env = { ...process.env, API_BASE: "https://env.example.com/api-prefix/" };
+  for (const [args, expected] of [
+    [[], "https://env.example.com/api-prefix"],
+    [["--api-base=https://cli.example.com/"], "https://cli.example.com"],
+    [["--api-base="], ""]
+  ]) {
+    await run(process.execPath, [path.join(root, "scripts", "build-frontend.mjs"), ...args], { cwd: root, env });
+    const config = await readFile(path.join(root, "dist", "pages", "config.js"), "utf8");
+    assert.ok(config.includes(`"apiBase":${JSON.stringify(expected)}`));
+    const headers = await readFile(path.join(root, "dist", "pages", "_headers"), "utf8");
+    const connect = headers.match(/connect-src ([^;]+)/)?.[1];
+    assert.equal(connect, expected ? `'self' ${new URL(expected).origin}` : "'self'");
+  }
+});
+
+test("CSP permits existing dynamic styles without allowing inline scripts or broad API sources", async (t) => {
+  const root = await fixture(t);
+  const { outputDir } = await buildFrontend({ root, apiBase: "https://api.example.com/base" });
+  const headers = await readFile(path.join(outputDir, "_headers"), "utf8");
+  const policy = headers.match(/Content-Security-Policy: ([^\n]+)/)?.[1];
+  assert.ok(policy);
+  const directives = new Map(policy.split(";").map((part) => {
+    const [name, ...values] = part.trim().split(/\s+/);
+    return [name, values];
+  }));
+  assert.deepEqual(directives.get("style-src"), ["'self'", "'unsafe-inline'"]);
+  assert.deepEqual(directives.get("script-src"), ["'self'"]);
+  assert.deepEqual(directives.get("connect-src"), ["'self'", "https://api.example.com"]);
+  assert.deepEqual(directives.get("object-src"), ["'none'"]);
+  const toast = await readFile(path.join(root, "web", "toast.js"), "utf8");
+  const edit = await readFile(path.join(root, "web", "edit.js"), "utf8");
+  assert.match(toast, /\.style\./);
+  assert.match(edit, /\.style\./);
+});
+
+test("emits only explicit backend routes and a not-found document", async (t) => {
+  const root = await fixture(t);
+  await buildFrontend({ root });
+  const output = path.join(root, "dist", "pages");
+  const redirects = await readFile(path.join(output, "_redirects"), "utf8");
+  for (const route of ["/ /index.html", "/login /login.html", "/settings /settings.html", "/settings/site /settings-site.html", "/settings/devices /settings-devices.html"]) {
+    assert.ok(redirects.includes(route));
+  }
+  assert.doesNotMatch(redirects, /\*|\/\*\*/);
+  assert.match(await readFile(path.join(output, "404.html"), "utf8"), /Not found/);
+});
+
+test("ships no files outside the allowlist and revalidates HTML and config", async (t) => {
+  const root = await fixture(t);
+  await buildFrontend({ root });
+  const output = path.join(root, "dist", "pages");
+  const shipped = (await readdir(output, { recursive: true })).join("\n");
+  assert.doesNotMatch(shipped, /\.env|navigation\.json|PASSWORD_HASH/);
+  const outputFiles = await readdir(output, { recursive: true, withFileTypes: true });
+  for (const entry of outputFiles.filter((item) => item.isFile())) {
+    const file = path.join(entry.parentPath, entry.name);
+    const content = await readFile(file, "utf8");
+    assert.doesNotMatch(content, /must-not-ship|private-data/);
+  }
+  const headers = await readFile(path.join(output, "_headers"), "utf8");
+  for (const route of ["/", "/login", "/settings", "/settings/site", "/settings/devices"]) {
+    assert.match(headers, new RegExp(`^${route.replaceAll("/", "\\/")}\\n  Cache-Control: public, max-age=0, must-revalidate$`, "m"));
+  }
+  assert.match(headers, /\/\*\.html[\s\S]*max-age=0, must-revalidate/);
+  assert.match(headers, /\/config\.js[\s\S]*max-age=0, must-revalidate/);
+  assert.match(headers, /connect-src 'self'/);
+});
+
+test("validates the public API base and refuses output outside dist/pages", async (t) => {
+  assert.equal(cliArgs([], { API_BASE: "https://env.example.com/" }).apiBase, "https://env.example.com/");
+  assert.equal(cliArgs(["--api-base=https://cli.example.com/"], { API_BASE: "https://env.example.com/" }).apiBase, "https://cli.example.com/");
+  assert.equal(cliArgs(["--api-base="], { API_BASE: "https://env.example.com/" }).apiBase, "");
+  assert.equal(cliArgs([], {}).apiBase, "");
+  assert.equal(parseApiBase(undefined), "");
+  assert.equal(parseApiBase("https://api.example.com/"), "https://api.example.com");
+  assert.throws(() => parseApiBase("https://user:pass@api.example.com"), /without credentials/);
+  assert.throws(() => parseApiBase("https://api.example.com/path?secret=x"), /without credentials/);
+  const root = await fixture(t);
+  await assert.rejects(buildFrontend({ root, outputDir: path.join(root, "public") }), /must be <repo>\/dist\/pages/);
+});

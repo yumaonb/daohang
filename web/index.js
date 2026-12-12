@@ -4,7 +4,14 @@
   const elements = {
     categories: document.getElementById("categories"),
     status: document.getElementById("status"),
+    refresh: document.getElementById("refresh-navigation-button"),
     logout: document.getElementById("logout-button"),
+    settingsTrigger: document.getElementById("settings-trigger"),
+    settingsModal: document.getElementById("settings-modal"),
+    settingsModalContent: document.getElementById("settings-modal-content"),
+    settingsModalLoading: document.getElementById("settings-modal-loading"),
+    settingsModalClose: document.getElementById("settings-modal-close"),
+    settingsModalBackdrop: document.getElementById("settings-modal-backdrop"),
     search: document.getElementById("search-input"),
     searchForm: document.getElementById("search-form"),
     searchEngine: document.getElementById("search-engine"),
@@ -24,6 +31,14 @@
     editing: false,
     loadingEditor: false,
     editorPromise: null,
+    settingsPromise: null,
+    settingsLoaded: false,
+    settingsActiveTab: "security",
+    settingsCloseTimer: 0,
+    editETag: null,
+    viewETag: null,
+    cleared: false,
+    dataNotice: "",
     bookmarkMeta: new WeakMap(),
     renderJob: null,
     renderHandle: 0,
@@ -157,19 +172,9 @@
   }
 
   function setStatus(message, kind) {
-    const text = message || "";
-    const isResult = kind === "success" || kind === "error";
-    const canToast = window.AppToast && typeof window.AppToast.show === "function";
-
-    if (isResult && text && canToast) {
-      window.AppToast.show(text, kind);
-      elements.status.textContent = "";
-      elements.status.className = "status";
-      return;
-    }
-
-    elements.status.textContent = text;
-    elements.status.className = kind ? "status " + kind : "status";
+    elements.status.textContent = "";
+    elements.status.className = "status";
+    if (message) window.AppToast.show(message, kind || "info");
   }
 
   function updateBeforeUnload() {
@@ -178,15 +183,21 @@
 
   function syncEditButton() {
     const label = state.editing ? "退出编辑" : "编辑导航";
+    elements.editButton.title = label;
+    elements.editButton.setAttribute("aria-label", label);
+    elements.editButton.setAttribute("aria-pressed", state.editing ? "true" : "false");
     if (state.loadingEditor) {
       elements.editButton.disabled = true;
       return;
     }
-    elements.editButton.textContent = label;
     elements.editButton.disabled = !state.loaded;
-    elements.editButton.title = label;
-    elements.editButton.setAttribute("aria-label", label);
-    elements.editButton.setAttribute("aria-pressed", state.editing ? "true" : "false");
+  }
+
+  function setIconButtonLoading(button, loading) {
+    button.classList.toggle("is-loading", loading);
+    button.disabled = loading;
+    if (loading) button.setAttribute("aria-busy", "true");
+    else button.removeAttribute("aria-busy");
   }
 
   function syncChrome() {
@@ -194,6 +205,47 @@
     syncEditButton();
     document.body.classList.toggle("is-editing", state.editing);
     updateBeforeUnload();
+    elements.refresh.disabled = state.editing || window.NavData.getStatus().saving;
+  }
+
+  function adoptNavigation(data) {
+    const snapshot = window.NavData.getSnapshot();
+    state.saved = cloneNavigation(snapshot ? snapshot.data : data);
+    state.draft = cloneNavigation(state.saved);
+    state.viewETag = snapshot?.etag || null;
+    state.loaded = true;
+    state.cleared = false;
+    renderReadOnly();
+    syncChrome();
+  }
+
+  function syncDataStatus() {
+    const cache = window.NavData.getStatus();
+    const notice = cache.storageError
+      ? "本机未能保留导航副本，导航仍可正常使用。"
+      : cache.lastError && cache.hasData
+        ? "暂时无法连接服务器，正在显示已保存的导航。"
+        : "";
+    if (!state.cleared && notice && notice !== state.dataNotice) {
+      window.AppToast.show(notice, cache.storageError ? "error" : "info");
+    }
+    state.dataNotice = notice;
+  }
+
+  function clearView() {
+    state.cleared = true;
+    state.loaded = false;
+    if (state.editing) window.NavigationEditor?.reset?.();
+    state.editing = false;
+    state.saved = { categories: [] };
+    state.draft = { categories: [] };
+    state.viewETag = null;
+    state.editETag = null;
+    cancelReadOnlyRender();
+    elements.categories.replaceChildren();
+    elements.categoryNav.replaceChildren();
+    syncChrome();
+    state.dataNotice = "";
   }
 
   function selectedSearchEngine() {
@@ -467,7 +519,7 @@
 
     const style = document.createElement("link");
     style.rel = "stylesheet";
-    style.href = "/assets/edit.css?v=20261212-2";
+    style.href = assetURL("edit.css", "/assets/edit.css?v=20261212-2");
 
     const stylePromise = new Promise((resolve, reject) => {
       style.addEventListener("load", resolve, { once: true });
@@ -477,7 +529,7 @@
 
     const scriptPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = "/assets/edit.js?v=20261212-1";
+      script.src = assetURL("edit.js", "/assets/edit.js?v=20261212-1");
       script.async = true;
       script.addEventListener("load", resolve, { once: true });
       script.addEventListener("error", () => reject(new Error("编辑模式加载失败")), { once: true });
@@ -494,21 +546,177 @@
     return state.editorPromise;
   }
 
+  function assetURL(name, fallback) {
+    const output = window.NAV_CONFIG?.assets?.[name];
+    return output ? "/assets/" + output : fallback;
+  }
+
+  function loadSettingsStyles() {
+    if (document.querySelector('link[data-settings-modal-style="true"]')) return Promise.resolve();
+    const style = document.createElement("link");
+    style.rel = "stylesheet";
+    style.dataset.settingsModalStyle = "true";
+    style.href = assetURL("settings.css", "/assets/settings.css?v=20261212-2");
+    return new Promise((resolve, reject) => {
+      style.addEventListener("load", resolve, { once: true });
+      style.addEventListener("error", () => {
+        style.remove();
+        reject(new Error("设置样式加载失败"));
+      }, { once: true });
+      document.head.append(style);
+    });
+  }
+
+  async function loadSettingsPages() {
+    const routes = [
+      ["security", "/settings"],
+      ["site", "/settings/site"],
+      ["devices", "/settings/devices"]
+    ];
+    const pages = await Promise.all(routes.map(async ([key, route]) => {
+      const response = await fetch(route, { credentials: "same-origin", cache: "no-cache" });
+      if (!response.ok) throw new Error("设置内容加载失败（" + response.status + "）");
+      const parsed = new DOMParser().parseFromString(await response.text(), "text/html");
+      const main = parsed.querySelector(".settings-main");
+      if (!main) throw new Error("设置内容格式无效，请重新登录后重试");
+      const view = elements.settingsModal.querySelector('[data-settings-view="' + key + '"]');
+      view.replaceChildren(...Array.from(main.children, (child) => document.importNode(child, true)));
+      if (key === "devices") {
+        const drawer = parsed.querySelector(".right-drawer");
+        if (drawer) view.append(document.importNode(drawer, true));
+      }
+    }));
+    return pages;
+  }
+
+  function loadSettingsScript() {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = assetURL("settings.js", "/assets/settings.js?v=20261212-3");
+      script.async = true;
+      script.addEventListener("load", resolve, { once: true });
+      script.addEventListener("error", () => {
+        script.remove();
+        reject(new Error("设置功能加载失败"));
+      }, { once: true });
+      document.head.append(script);
+    });
+  }
+
+  async function ensureSettings() {
+    if (state.settingsLoaded) return;
+    if (state.settingsPromise) return state.settingsPromise;
+    state.settingsPromise = (async () => {
+      await Promise.all([loadSettingsStyles(), loadSettingsPages()]);
+      await loadSettingsScript();
+      state.settingsLoaded = true;
+      elements.settingsModal.setAttribute("aria-busy", "false");
+      elements.settingsModalLoading.hidden = true;
+      elements.settingsModalContent.setAttribute("aria-busy", "false");
+      selectSettingsTab(state.settingsActiveTab);
+    })().catch((error) => {
+      state.settingsPromise = null;
+      elements.settingsModal.setAttribute("aria-busy", "false");
+      elements.settingsModalLoading.hidden = true;
+      elements.settingsModalContent.setAttribute("aria-busy", "false");
+      window.AppToast.show(error.message || "设置加载失败，请重试。", "error");
+      throw error;
+    });
+    return state.settingsPromise;
+  }
+
+  function selectSettingsTab(name, focus) {
+    state.settingsActiveTab = name;
+    for (const tab of elements.settingsModal.querySelectorAll("[data-settings-tab]")) {
+      const selected = tab.dataset.settingsTab === name;
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      if (selected && focus) tab.focus();
+    }
+    for (const view of elements.settingsModal.querySelectorAll("[data-settings-view]")) {
+      view.hidden = view.dataset.settingsView !== name;
+    }
+  }
+
+  function openSettings() {
+    window.clearTimeout(state.settingsCloseTimer);
+    elements.settingsModal.hidden = false;
+    elements.settingsModalLoading.hidden = state.settingsLoaded;
+    elements.settingsModal.setAttribute("aria-busy", String(!state.settingsLoaded));
+    document.body.classList.add("settings-modal-open");
+    requestAnimationFrame(() => elements.settingsModal.classList.add("is-open"));
+    elements.settingsModalClose.focus();
+    ensureSettings().catch(() => {});
+  }
+
+  function closeSettings() {
+    elements.settingsModal.classList.remove("is-open");
+    elements.settingsModal.setAttribute("aria-busy", "false");
+    document.body.classList.remove("settings-modal-open");
+    elements.settingsTrigger.focus();
+    state.settingsCloseTimer = window.setTimeout(() => {
+      if (!elements.settingsModal.classList.contains("is-open")) elements.settingsModal.hidden = true;
+    }, 200);
+  }
+
+  function initSettingsModal() {
+    elements.settingsTrigger.addEventListener("click", openSettings);
+    elements.settingsModalClose.addEventListener("click", closeSettings);
+    elements.settingsModalBackdrop.addEventListener("click", closeSettings);
+    for (const tab of elements.settingsModal.querySelectorAll("[data-settings-tab]")) {
+      tab.addEventListener("click", () => selectSettingsTab(tab.dataset.settingsTab));
+      tab.addEventListener("keydown", (event) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const tabs = Array.from(elements.settingsModal.querySelectorAll("[data-settings-tab]"));
+        const index = tabs.indexOf(tab);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
+          : (index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length;
+        selectSettingsTab(tabs[next].dataset.settingsTab, true);
+      });
+    }
+    document.addEventListener("keydown", (event) => {
+      if (elements.settingsModal.hidden) return;
+      if (event.key === "Escape") {
+        if (!elements.settingsModal.querySelector(".right-drawer.is-open")) closeSettings();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = Array.from(elements.settingsModal.querySelectorAll(
+        'button:not([disabled]):not([tabindex="-1"]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )).filter((node) => !node.hidden && node.getClientRects().length > 0);
+      if (!focusable.length) {
+        event.preventDefault();
+        elements.settingsModalClose.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+  }
+
   async function startEditing() {
     if (!state.loaded || state.editing || state.loadingEditor) return;
     state.loadingEditor = true;
     syncEditButton();
     setStatus("");
 
-    const stopBusy = window.AppToast.busy(elements.editButton, "加载中");
+    setIconButtonLoading(elements.editButton, true);
     try {
       await ensureEditor();
-      stopBusy();
+      setIconButtonLoading(elements.editButton, false);
       state.loadingEditor = false;
       syncChrome();
       window.NavigationEditor.enter();
     } catch (error) {
-      stopBusy();
+      setIconButtonLoading(elements.editButton, false);
       state.loadingEditor = false;
       syncChrome();
       setStatus(error.message + "，请刷新页面后重试", "error");
@@ -516,24 +724,7 @@
   }
 
   async function requestJSON(url, options) {
-    const response = await fetch(url, Object.assign({
-      credentials: "same-origin",
-      cache: "no-store"
-    }, options || {}));
-    if (response.status === 401) {
-      window.location.replace("/login");
-      throw new Error("unauthorized");
-    }
-    let data = null;
-    try {
-      data = await response.json();
-    } catch {
-      data = null;
-    }
-    if (!response.ok) {
-      throw new Error(data && data.error ? data.error : "请求失败");
-    }
-    return data;
+    return window.NavAPI.requestJSON(url, options);
   }
 
   function toggleEditing() {
@@ -544,25 +735,34 @@
     startEditing();
   }
 
-  async function load() {
+  async function load(force = false, notify = false) {
+    if (state.editing) return;
+    const firstLoad = !state.loaded;
     elements.categories.setAttribute("aria-busy", "true");
-    elements.categories.replaceChildren(createNavigationSkeleton());
+    if (firstLoad) elements.categories.replaceChildren(createNavigationSkeleton());
+    elements.refresh.disabled = true;
+    elements.refresh.classList.add("is-loading");
+    elements.refresh.setAttribute("aria-busy", "true");
     try {
-      const data = await requestJSON("/api/data", {
-        headers: { Accept: "application/json" }
-      });
-      state.saved = cloneNavigation(data);
-      state.draft = cloneNavigation(data);
-      state.loaded = true;
-      renderReadOnly();
+      const data = await window.NavData.load({ force });
+      adoptNavigation(data);
       setStatus("");
+      if (notify) window.AppToast.show("导航已刷新", "success");
     } catch (error) {
-      if (error.message === "unauthorized") return;
-      elements.categories.replaceChildren(element("div", "empty", "暂时无法读取导航数据"));
+      if (error.status === 401 || error.code === "INVALIDATED" || error.name === "AbortError") return;
+      if (state.loaded) {
+        syncDataStatus();
+        if (notify) window.AppToast.show("刷新失败，当前显示的是已保存的导航", "error");
+        return;
+      }
+      elements.categories.replaceChildren();
       setStatus("加载失败，请刷新页面后重试", "error");
     } finally {
       elements.categories.removeAttribute("aria-busy");
+      elements.refresh.classList.remove("is-loading");
+      elements.refresh.removeAttribute("aria-busy");
       syncChrome();
+      syncDataStatus();
     }
   }
 
@@ -608,15 +808,22 @@
   elements.editButton.addEventListener("click", toggleEditing);
   elements.logout.addEventListener("click", async () => {
     if (isDirty() && !window.confirm("还有未保存的导航更改，确定退出吗？")) return;
-    const stopBusy = window.AppToast.busy(elements.logout, "退出中");
+    setIconButtonLoading(elements.logout, true);
     try {
-      await requestJSON("/api/logout", { method: "POST" });
+      await window.NavData.logout();
       window.location.replace("/login");
     } catch (error) {
-      if (error.message !== "unauthorized") {
-        setStatus("退出失败，请稍后重试", "error");
+      if (error.status === 401 || error.message === "unauthorized") {
+        window.location.replace("/login");
+        return;
       }
-      stopBusy();
+      setIconButtonLoading(elements.logout, false);
+      const message = error instanceof TypeError
+        ? "退出失败，请检查网络连接后重试。"
+        : error.status === 403
+          ? "退出请求被拒绝，请检查后端 SITE_ORIGINS 是否包含当前页面的完整地址（含端口）。"
+        : error.message || "退出失败，请稍后重试。";
+      window.AppToast.show(message, "error");
     }
   });
 
@@ -637,12 +844,16 @@
     getDraft() {
       return state.draft;
     },
+    getEditETag() {
+      return state.editETag;
+    },
     replaceDraft(value) {
       state.draft = cloneNavigation(value);
     },
     enterEditing() {
       cancelReadOnlyRender();
       state.draft = cloneNavigation(state.saved);
+      state.editETag = state.viewETag;
       state.editing = true;
       syncChrome();
     },
@@ -650,16 +861,57 @@
       if (savedValue) {
         state.saved = cloneNavigation(savedValue);
         state.draft = cloneNavigation(savedValue);
+        state.viewETag = window.NavData.getSnapshot()?.etag || null;
       } else {
         state.draft = cloneNavigation(state.saved);
       }
       state.editing = false;
+      if (!savedValue) {
+        const snapshot = window.NavData.getSnapshot();
+        if (snapshot) {
+          state.saved = cloneNavigation(snapshot.data);
+          state.draft = cloneNavigation(snapshot.data);
+          state.viewETag = snapshot.etag;
+        }
+      }
       syncChrome();
       renderReadOnly(options);
     }
   };
 
+  window.NavData.subscribe((event) => {
+    if (event.type === "updated" && event.data) {
+      if (!state.editing) adoptNavigation(event.data);
+      else if (event.reason !== "save" && window.NavData.getStatus().etag !== state.editETag) {
+        window.AppToast.show("服务器导航已更新，当前编辑内容未被替换；保存时将检查冲突。", "error");
+        return;
+      }
+    } else if (event.type === "cleared") {
+      clearView();
+      if (!["logout", "logout-all", "unauthorized", "self-revoke"].includes(event.reason)) {
+        window.AppToast.show("本机导航数据已清除，点击刷新可重新加载。", "info");
+      }
+    }
+    syncDataStatus();
+  });
+
+  elements.refresh.addEventListener("click", () => load(true, true));
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && !state.cleared && !state.editing) load();
+  });
+  window.addEventListener("online", () => {
+    if (!state.cleared && !state.editing) load();
+  });
+  window.NavAPI.site().then((site) => {
+    if (typeof site?.siteTitle === "string" && site.siteTitle.trim()) {
+      document.title = site.siteTitle;
+      document.querySelector(".heading-copy h1").textContent = site.siteTitle;
+    }
+    if (typeof site?.passwordEnabled === "boolean") elements.logout.hidden = !site.passwordEnabled;
+  }).catch(() => {});
+
   restoreSearchEngine();
+  initSettingsModal();
   syncChrome();
   updateBackToTop();
   load();

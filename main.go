@@ -168,10 +168,20 @@ type loginChallengeResponse struct {
 type store struct {
 	navMu   sync.RWMutex
 	nav     Navigation
+	navJSON []byte
+	navETag string
 	cfgMu   sync.RWMutex
 	cfg     Config
 	writeMu sync.Mutex
 }
+
+type navigationSnapshot struct {
+	data Navigation
+	body []byte
+	etag string
+}
+
+var errNavigationConflict = errors.New("navigation version conflict")
 
 type server struct {
 	store            *store
@@ -254,7 +264,7 @@ func run() error {
 	go s.limiter.cleanupLoop(stopCleanup)
 	go s.sessionCleanupLoop(stopCleanup)
 
-	handler := s.gzipMiddleware(s.withSecurityHeaders(s.withLogging(http.HandlerFunc(s.route))))
+	handler := s.gzipMiddleware(s.withSecurityHeaders(s.withLogging(s.withCORS(http.HandlerFunc(s.route)))))
 	httpServer := &http.Server{
 		Addr:              address,
 		Handler:           handler,
@@ -301,6 +311,7 @@ func newStore() (*store, error) {
 			log.Printf("启动时重建 navigation.js 失败（navigation.json 仍然有效）: %v", err)
 		}
 	}
+	st.publishNavigation(st.nav)
 
 	data, err = os.ReadFile(configPath)
 	switch {
@@ -343,7 +354,49 @@ func newStore() (*store, error) {
 func (s *store) navigation() Navigation {
 	s.navMu.RLock()
 	defer s.navMu.RUnlock()
-	return s.nav
+	return cloneNavigation(s.nav)
+}
+
+func cloneNavigation(nav Navigation) Navigation {
+	clone := Navigation{Categories: make([]Category, len(nav.Categories))}
+	for i, category := range nav.Categories {
+		clone.Categories[i] = Category{Name: category.Name, Bookmarks: append([]Bookmark{}, category.Bookmarks...)}
+	}
+	return clone
+}
+
+func makeNavigationSnapshot(nav Navigation) navigationSnapshot {
+	// Navigation contains only JSON-safe concrete types. Hash the exact GET bytes.
+	body, _ := json.Marshal(nav)
+	body = append(body, '\n')
+	digest := sha256.Sum256(body)
+	return navigationSnapshot{data: nav, body: body, etag: `"` + hex.EncodeToString(digest[:]) + `"`}
+}
+
+// publishNavigation is called on load or after the canonical disk commit.
+func (s *store) publishNavigation(nav Navigation) navigationSnapshot {
+	snapshot := makeNavigationSnapshot(nav)
+	s.navMu.Lock()
+	s.nav, s.navJSON, s.navETag = nav, snapshot.body, snapshot.etag
+	s.navMu.Unlock()
+	return snapshot
+}
+
+func (s *store) navigationSnapshot() navigationSnapshot {
+	s.navMu.RLock()
+	if s.navJSON != nil {
+		defer s.navMu.RUnlock()
+		return navigationSnapshot{data: s.nav, body: s.navJSON, etag: s.navETag}
+	}
+	s.navMu.RUnlock()
+	// Support stores constructed directly in tests; normal startup initializes on load.
+	s.navMu.Lock()
+	defer s.navMu.Unlock()
+	if s.navJSON == nil {
+		snapshot := makeNavigationSnapshot(cloneNavigation(s.nav))
+		s.nav, s.navJSON, s.navETag = snapshot.data, snapshot.body, snapshot.etag
+	}
+	return navigationSnapshot{data: s.nav, body: s.navJSON, etag: s.navETag}
 }
 
 func (s *store) config() Config {
@@ -353,30 +406,39 @@ func (s *store) config() Config {
 }
 
 func (s *store) saveNavigation(nav Navigation) error {
+	_, err := s.saveNavigationVersion(nav, "")
+	return err
+}
+
+func (s *store) saveNavigationVersion(nav Navigation, ifMatch string) (navigationSnapshot, error) {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if ifMatch != "" && !entityTagMatches(ifMatch, s.navigationSnapshot().etag, false) {
+		return navigationSnapshot{}, errNavigationConflict
+	}
+	nav = cloneNavigation(nav)
 	normalizeNavigation(&nav)
 	if err := validateNavigation(nav); err != nil {
-		return err
+		return navigationSnapshot{}, err
 	}
 	jsonData, err := json.MarshalIndent(nav, "", "  ")
 	if err != nil {
-		return fmt.Errorf("序列化导航数据失败: %w", err)
+		return navigationSnapshot{}, fmt.Errorf("序列化导航数据失败: %w", err)
 	}
 	jsonData = append(jsonData, '\n')
 	jsData, err := encodeNavigationJS(nav)
 	if err != nil {
-		return err
+		return navigationSnapshot{}, err
 	}
 
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
 	jsonWrite, err := stageAtomicWrite(navigationPath, jsonData)
 	if err != nil {
-		return err
+		return navigationSnapshot{}, err
 	}
 	defer jsonWrite.cleanup()
 	jsWrite, err := stageAtomicWrite(navigationJSPath, jsData)
 	if err != nil {
-		return err
+		return navigationSnapshot{}, err
 	}
 	defer jsWrite.cleanup()
 
@@ -384,19 +446,17 @@ func (s *store) saveNavigation(nav Navigation) error {
 	// 与磁盘上的新版本一致；只有 rename 之前的失败才能视为保存失败。
 	if err := jsonWrite.commit(); err != nil {
 		if !jsonWrite.committed {
-			return err
+			return navigationSnapshot{}, err
 		}
 		log.Printf("navigation.json 已替换，但目录同步失败: %v", err)
 	}
-	s.navMu.Lock()
-	s.nav = nav
-	s.navMu.Unlock()
+	snapshot := s.publishNavigation(nav)
 
 	// 离线 JS 是派生副本。它失败时不能把已经成功的规范保存伪装成失败。
 	if err := jsWrite.commit(); err != nil {
 		log.Printf("更新 navigation.js 失败（navigation.json 已提交）: %v", err)
 	}
-	return nil
+	return snapshot, nil
 }
 
 func encodeNavigationJS(nav Navigation) ([]byte, error) {
@@ -1126,10 +1186,12 @@ func (s *server) route(w http.ResponseWriter, r *http.Request) {
 		s.handlePage(w, r, "web/settings-devices.html", true)
 	case "/login":
 		s.handleLoginPage(w, r)
-	case "/assets/app.css", "/assets/login.css", "/assets/settings.css", "/assets/edit.css", "/assets/toast.css", "/assets/index.js", "/assets/edit.js", "/assets/settings.js", "/assets/login.js", "/assets/toast.js":
+	case "/assets/app.css", "/assets/login.css", "/assets/settings.css", "/assets/edit.css", "/assets/toast.css", "/assets/index.js", "/assets/edit.js", "/assets/settings.js", "/assets/login.js", "/assets/toast.js", "/assets/api.js", "/assets/navigation-cache.js":
 		s.handleAsset(w, r)
 	case "/api/data":
 		s.handleData(w, r)
+	case "/api/site":
+		s.handleSite(w, r)
 	case "/api/save":
 		s.handleSave(w, r)
 	case "/api/config":
@@ -1184,16 +1246,18 @@ func (s *server) handleAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	contentTypes := map[string]string{
-		"/assets/app.css":      "text/css; charset=utf-8",
-		"/assets/login.css":    "text/css; charset=utf-8",
-		"/assets/settings.css": "text/css; charset=utf-8",
-		"/assets/edit.css":     "text/css; charset=utf-8",
-		"/assets/toast.css":    "text/css; charset=utf-8",
-		"/assets/index.js":     "text/javascript; charset=utf-8",
-		"/assets/edit.js":      "text/javascript; charset=utf-8",
-		"/assets/settings.js":  "text/javascript; charset=utf-8",
-		"/assets/login.js":     "text/javascript; charset=utf-8",
-		"/assets/toast.js":     "text/javascript; charset=utf-8",
+		"/assets/app.css":             "text/css; charset=utf-8",
+		"/assets/login.css":           "text/css; charset=utf-8",
+		"/assets/settings.css":        "text/css; charset=utf-8",
+		"/assets/edit.css":            "text/css; charset=utf-8",
+		"/assets/toast.css":           "text/css; charset=utf-8",
+		"/assets/index.js":            "text/javascript; charset=utf-8",
+		"/assets/edit.js":             "text/javascript; charset=utf-8",
+		"/assets/settings.js":         "text/javascript; charset=utf-8",
+		"/assets/login.js":            "text/javascript; charset=utf-8",
+		"/assets/toast.js":            "text/javascript; charset=utf-8",
+		"/assets/api.js":              "text/javascript; charset=utf-8",
+		"/assets/navigation-cache.js": "text/javascript; charset=utf-8",
 	}
 	w.Header().Set("Cache-Control", staticAssetCache)
 	s.serveEmbedded(w, "web"+strings.TrimPrefix(r.URL.Path, "/assets"), contentTypes[r.URL.Path])
@@ -1234,7 +1298,67 @@ func (s *server) handleData(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "需要登录")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.store.navigation())
+	snapshot := s.store.navigationSnapshot()
+	w.Header().Set("ETag", snapshot.etag)
+	w.Header().Set("Cache-Control", "private, no-store")
+	if entityTagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), snapshot.etag, true) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write(snapshot.body)
+}
+
+// entityTagMatches parses complete entity-tag lists, including commas inside opaque tags.
+// Wildcards are accepted for reads only: writes must name a concrete base version.
+func entityTagMatches(value, current string, weak bool) bool {
+	value = strings.TrimSpace(value)
+	if value == "*" {
+		return weak
+	}
+	matched := false
+	for value != "" {
+		if value[0] == ',' {
+			value = strings.TrimSpace(value[1:])
+			continue
+		}
+		isWeak := strings.HasPrefix(value, "W/")
+		if isWeak {
+			value = value[2:]
+		}
+		if len(value) == 0 || value[0] != '"' {
+			return false
+		}
+		end := 1
+		for end < len(value) && value[end] != '"' {
+			if value[end] < 0x21 || value[end] == 0x7f {
+				return false
+			}
+			end++
+		}
+		if end == len(value) {
+			return false
+		}
+		matched = matched || ((!isWeak || weak) && value[:end+1] == current)
+		value = strings.TrimSpace(value[end+1:])
+		if value != "" && value[0] != ',' {
+			return false
+		}
+	}
+	return matched
+}
+
+func (s *server) handleSite(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeError(w, http.StatusMethodNotAllowed, "请求方法不允许")
+		return
+	}
+	cfg := s.store.config()
+	writeJSON(w, http.StatusOK, struct {
+		SiteTitle       string `json:"siteTitle"`
+		PasswordEnabled bool   `json:"passwordEnabled"`
+	}{SiteTitle: cfg.SiteTitle, PasswordEnabled: cfg.PasswordEnabled})
 }
 
 func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
@@ -1361,6 +1485,11 @@ func (s *server) handleSave(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "需要登录")
 		return
 	}
+	ifMatch := strings.TrimSpace(strings.Join(r.Header.Values("If-Match"), ","))
+	if ifMatch == "" {
+		writeError(w, http.StatusPreconditionRequired, "保存必须提供 If-Match 数据版本")
+		return
+	}
 	var nav Navigation
 	if err := decodeJSONBody(w, r, &nav); err != nil {
 		writeError(w, http.StatusBadRequest, "导航数据格式无效")
@@ -1370,12 +1499,21 @@ func (s *server) handleSave(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.store.saveNavigation(nav); err != nil {
+	snapshot, err := s.store.saveNavigationVersion(nav, ifMatch)
+	if errors.Is(err, errNavigationConflict) {
+		writeError(w, http.StatusPreconditionFailed, "导航数据已更新，请刷新后再保存")
+		return
+	}
+	if err != nil {
 		log.Printf("保存导航数据失败: %v", err)
 		writeError(w, http.StatusInternalServerError, "保存失败")
 		return
 	}
-	writeJSON(w, http.StatusOK, apiOK{OK: true})
+	w.Header().Set("ETag", snapshot.etag)
+	writeJSON(w, http.StatusOK, struct {
+		OK   bool            `json:"ok"`
+		Data json.RawMessage `json:"data"`
+	}{OK: true, Data: json.RawMessage(snapshot.body)})
 }
 
 func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -1773,7 +1911,7 @@ func originMatches(origin, expected string) bool {
 	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return false
 	}
-	if u.Path != "" && u.Path != "/" {
+	if u.Path != "" || strings.ContainsAny(origin, "?#") {
 		return false
 	}
 	return strings.ToLower(u.Scheme)+"://"+strings.ToLower(u.Host) == expected
@@ -1794,11 +1932,14 @@ func originUsesHTTPS(origin string) bool {
 }
 
 func (s *server) requestUsesHTTPS(r *http.Request) bool {
-	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && originMatchesAny(origin, s.siteOrigins) {
-		return originUsesHTTPS(origin)
-	}
+	// An allowed HTTP frontend must never downgrade a TLS API cookie.
 	if r.TLS != nil {
 		return true
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" && originMatchesAny(origin, s.siteOrigins) {
+		if originUsesHTTPS(origin) {
+			return true
+		}
 	}
 
 	remote := remoteIP(r)
@@ -1964,7 +2105,9 @@ func acceptsGzip(header string) bool {
 func (s *server) gzipMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Add("Vary", "Accept-Encoding")
-		if !acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		// Keep the navigation validator tied to one byte representation, and never
+		// create a gzip stream for bodyless preflight responses.
+		if r.URL.Path == "/api/data" || r.URL.Path == "/api/save" || r.Method == http.MethodOptions || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -1987,9 +2130,65 @@ func (s *server) withSecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'")
+		connectSources := []string{"'self'"}
+		for _, origin := range s.siteOrigins {
+			connectSources = append(connectSources, origin)
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src "+strings.Join(connectSources, " ")+"; style-src 'self' 'unsafe-inline'")
 		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) withCORS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Add("Vary", "Origin")
+		origin := r.Header.Get("Origin")
+		if origin != "" && !originMatchesAny(origin, s.siteOrigins) {
+			writeError(w, http.StatusForbidden, "请求来源不允许")
+			return
+		}
+		if origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", strings.TrimSpace(origin))
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Set("Access-Control-Expose-Headers", "ETag")
+		}
+		if r.Method != http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Add("Vary", "Access-Control-Request-Method")
+		w.Header().Add("Vary", "Access-Control-Request-Headers")
+		if origin == "" {
+			writeError(w, http.StatusForbidden, "请求来源不允许")
+			return
+		}
+		method := strings.ToUpper(strings.TrimSpace(r.Header.Get("Access-Control-Request-Method")))
+		if method != http.MethodGet && method != http.MethodPost {
+			writeError(w, http.StatusForbidden, "预检请求方法不允许")
+			return
+		}
+		allowedHeaders := map[string]bool{"content-type": true, "if-none-match": true, "if-match": true}
+		requested := make([]string, 0)
+		for _, value := range strings.Split(r.Header.Get("Access-Control-Request-Headers"), ",") {
+			name := strings.ToLower(strings.TrimSpace(value))
+			if name == "" {
+				continue
+			}
+			if !allowedHeaders[name] {
+				writeError(w, http.StatusForbidden, "预检请求头不允许")
+				return
+			}
+			requested = append(requested, name)
+		}
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", strings.Join(requested, ", "))
+		w.Header().Set("Access-Control-Max-Age", "600")
+		w.WriteHeader(http.StatusNoContent)
 	})
 }
 

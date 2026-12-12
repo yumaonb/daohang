@@ -1069,19 +1069,12 @@
     app.setStatus("");
     try {
       const payload = app.cloneNavigation(draft);
-      await app.requestJSON("/api/save", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
+      const confirmed = await window.NavData.save(payload, { etag: app.getEditETag() });
       busy = false;
       const scrollX = window.scrollX;
       const scrollY = window.scrollY;
       const restoreScroll = () => restoreScrollPosition(scrollX, scrollY);
-      app.exitEditing(payload, { onComplete: restoreScroll });
+      app.exitEditing(confirmed, { onComplete: restoreScroll });
       removeControls();
       app.setStatus("导航设置已保存", "success");
       restoreScroll();
@@ -1090,11 +1083,22 @@
       stopBusy();
       updateChrome();
       updateStructureControls();
+      if (error.status === 412 || error.code === "RELOAD_REQUIRED") {
+        app.setStatus("服务器导航已有更新，未覆盖你的草稿。请先记录更改，退出编辑后刷新再编辑。", "error");
+        return;
+      }
       if (error.message !== "unauthorized") {
         app.setStatus("保存失败：" + error.message, "error");
       }
     }
   }
 
-  window.NavigationEditor = { enter, exit: cancelEditing };
+  window.NavigationEditor = {
+    enter, exit: cancelEditing,
+    reset() {
+      busy = false;
+      draft = { categories: [] };
+      removeControls();
+    }
+  };
 })();

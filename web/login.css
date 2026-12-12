@@ -41,17 +41,76 @@ body {
   font-weight: 650;
 }
 
+.password-control {
+  position: relative;
+}
+
 .field input {
   width: 100%;
   min-height: 42px;
   border: 1px solid #cbd5e1;
   border-radius: 6px;
-  padding: 0.5rem 0.68rem;
+  padding: 0.5rem 2.75rem 0.5rem 0.68rem;
   color: #142033;
   background: #ffffff;
   font: inherit;
   outline: none;
   transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.password-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  place-items: center;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  color: #6b7b90;
+  background: transparent;
+  outline: none;
+  box-shadow: none;
+  cursor: pointer;
+  transform: translateY(-50%);
+}
+
+.password-toggle:hover {
+  color: #1859d8;
+  background: transparent;
+}
+
+.password-toggle:active .password-toggle-icon {
+  transform: scale(0.88);
+}
+
+.password-toggle:focus-visible .password-toggle-icon {
+  outline: 3px solid rgba(24, 89, 216, 0.22);
+  outline-offset: 3px;
+  border-radius: 50%;
+}
+
+.password-toggle-icon {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  transition: color 140ms ease, transform 140ms ease;
+}
+
+.password-toggle .icon-eye,
+.password-toggle[aria-pressed="true"] .icon-eye-off {
+  display: none;
+}
+
+.password-toggle[aria-pressed="true"] .icon-eye {
+  display: block;
 }
 
 .field input:hover {
@@ -108,7 +167,8 @@ body {
 
 @media (prefers-reduced-motion: reduce) {
   .field input,
-  .login-submit {
+  .login-submit,
+  .password-toggle-icon {
     transition: none;
   }
 }
