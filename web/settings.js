@@ -10,6 +10,15 @@
     return node;
   }
 
+  function setFormLoading(form, controls, loading) {
+    form.classList.toggle("is-loading", loading);
+    if (loading) form.setAttribute("aria-busy", "true");
+    else form.removeAttribute("aria-busy");
+    controls.forEach((control) => {
+      control.disabled = loading;
+    });
+  }
+
   function setStatus(node, message, kind) {
     if (!node) return;
     const text = message || "";
@@ -158,7 +167,7 @@
     if (!input || !enabledInput || !saveButton) return;
 
     async function load() {
-      saveButton.disabled = true;
+      setFormLoading(form, [input, enabledInput, saveButton], true);
       setStatus(status, "");
       try {
         const config = await requestJSON("/api/config", {
@@ -174,7 +183,7 @@
           setStatus(status, "加载配置失败，请刷新页面后重试", "error");
         }
       } finally {
-        saveButton.disabled = false;
+        setFormLoading(form, [input, enabledInput, saveButton], false);
       }
     }
 
@@ -224,7 +233,7 @@
     if (!titleInput || !saveButton) return;
 
     async function load() {
-      saveButton.disabled = true;
+      setFormLoading(form, [titleInput, saveButton], true);
       setStatus(status, "");
       try {
         const config = await requestJSON("/api/config", {
@@ -238,7 +247,7 @@
           setStatus(status, "加载配置失败，请刷新页面后重试", "error");
         }
       } finally {
-        saveButton.disabled = false;
+        setFormLoading(form, [titleInput, saveButton], false);
       }
     }
 
@@ -302,12 +311,45 @@
       closeTimer: 0
     };
 
-    function loadingRow(message) {
+    function emptyRow(message) {
       const row = element("tr");
       const cell = element("td", "table-empty", message);
       cell.colSpan = 4;
       row.append(cell);
       return row;
+    }
+
+    function skeletonLine(className) {
+      const line = element("span", "skeleton skeleton-table-line " + className);
+      line.setAttribute("aria-hidden", "true");
+      return line;
+    }
+
+    function loadingRows() {
+      const fragment = document.createDocumentFragment();
+      for (let index = 0; index < 4; index += 1) {
+        const row = element("tr", "session-skeleton-row");
+        row.setAttribute("aria-hidden", "true");
+
+        const deviceCell = element("td");
+        deviceCell.append(
+          skeletonLine("is-device"),
+          skeletonLine("is-device-meta")
+        );
+
+        const ipCell = element("td");
+        ipCell.append(skeletonLine("is-ip"));
+
+        const timeCell = element("td");
+        timeCell.append(skeletonLine("is-time"));
+
+        const actionCell = element("td", "session-action-cell");
+        actionCell.append(skeletonLine("is-action"));
+
+        row.append(deviceCell, ipCell, timeCell, actionCell);
+        fragment.append(row);
+      }
+      return fragment;
     }
 
     function detailRow(label, value, mono) {
@@ -321,7 +363,7 @@
     function renderSessions() {
       tbody.replaceChildren();
       if (state.sessions.length === 0) {
-        tbody.append(loadingRow("暂无有效登录设备"));
+        tbody.append(emptyRow("暂无有效登录设备"));
         return;
       }
 
@@ -444,10 +486,11 @@
     async function loadSessions(showLoading) {
       if (state.loading) return;
       state.loading = true;
+      tbody.setAttribute("aria-busy", "true");
       const stopRefresh = window.AppToast.busy(refreshButton, "刷新中");
       if (logoutAllButton) logoutAllButton.disabled = true;
       if (showLoading) {
-        tbody.replaceChildren(loadingRow("正在加载登录设备…"));
+        tbody.replaceChildren(loadingRows());
         setStatus(status, "");
       }
       try {
@@ -466,6 +509,7 @@
         }
       } finally {
         state.loading = false;
+        tbody.removeAttribute("aria-busy");
         stopRefresh();
         if (logoutAllButton) logoutAllButton.disabled = false;
       }

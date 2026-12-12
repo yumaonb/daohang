@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>安全设置 · __SITE_TITLE__</title>
-  <link rel="stylesheet" href="/assets/settings.css">
+  <link rel="stylesheet" href="/assets/settings.css?v=20261212-1">
   <link rel="stylesheet" href="/assets/toast.css?v=20261205-3">
   <script src="/assets/toast.js?v=20261205-2" defer></script>
-  <script src="/assets/settings.js?v=20261205-2" defer></script>
+  <script src="/assets/settings.js?v=20261212-1" defer></script>
 </head>
 <body class="settings-page">
   <button class="settings-backdrop" id="settings-backdrop" type="button" aria-label="关闭设置导航" tabindex="-1"></button>
@@ -41,22 +41,26 @@
 
   <main class="settings-main">
     <section class="settings-panel">
-      <form class="settings-form" id="config-form">
+      <form class="settings-form is-loading" id="config-form" aria-busy="true">
         <label class="field" for="session-timeout">
-          <span>登录超时（天）</span>
-          <input id="session-timeout" name="session_timeout_days" type="number" min="1" max="400" step="1" inputmode="numeric" required>
+          <span class="field-label">登录超时（天）</span>
+          <span class="field-control">
+            <input id="session-timeout" name="session_timeout_days" type="number" min="1" max="400" step="1" inputmode="numeric" required disabled>
+            <span class="skeleton skeleton-field" aria-hidden="true"></span>
+          </span>
           <small>合法范围为 1 至 400 天，Cookie 与服务端会话使用同一上限。</small>
         </label>
         <div class="field field-switch">
-          <span>开启访问密码</span>
+          <span class="field-label">开启访问密码</span>
           <label class="switch">
-            <input id="password-enabled" name="password_enabled" type="checkbox">
+            <input id="password-enabled" name="password_enabled" type="checkbox" disabled>
             <span class="switch-track"></span>
+            <span class="skeleton skeleton-switch" aria-hidden="true"></span>
           </label>
           <small>关闭后无需密码即可进入导航页；重新开启后，访问页面需要重新输入密码。</small>
         </div>
         <div class="form-actions">
-          <button class="button button-primary" id="save-config-button" type="submit">保存设置</button>
+          <button class="button button-primary" id="save-config-button" type="submit" disabled>保存设置</button>
         </div>
       </form>
       <p class="status" id="config-status" role="status"></p>

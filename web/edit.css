@@ -119,10 +119,6 @@
   box-shadow: none;
 }
 
-.icon-button:active {
-  transform: none;
-}
-
 .editor-icon {
   width: 15px;
   height: 15px;

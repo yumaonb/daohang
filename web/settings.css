@@ -364,6 +364,13 @@ button:disabled:hover,
   transition: background-color 0.15s ease;
 }
 
+.switch .skeleton-switch {
+  position: absolute;
+  inset: 0;
+  display: none;
+  border-radius: 999px;
+}
+
 .switch-track::before {
   content: "";
   position: absolute;
@@ -406,7 +413,6 @@ button:disabled:hover,
   border-radius: var(--radius);
   padding: clamp(1rem, 2.4vw, 1.45rem);
   background: var(--surface);
-  animation: enter-up 200ms 30ms ease-out both;
 }
 
 .settings-panel-head {
@@ -443,7 +449,7 @@ button:disabled:hover,
   gap: 0.4rem;
 }
 
-.field > span {
+.field > .field-label {
   color: var(--ink-soft);
   font-size: 0.82rem;
   font-weight: 650;
@@ -476,6 +482,54 @@ input[type="number"]:focus,
 input[type="text"]:focus {
   border-color: var(--primary);
   box-shadow: 0 0 0 3px rgba(24, 89, 216, 0.11);
+}
+
+.field-control {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-height: 40px;
+}
+
+.field-control > input {
+  position: relative;
+  z-index: 1;
+}
+
+.field-control .skeleton-field {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: none;
+  border-radius: 6px;
+}
+
+.settings-form.is-loading .field-control > input {
+  opacity: 0;
+}
+
+.settings-form.is-loading .field-control .skeleton-field,
+.settings-form.is-loading .switch .skeleton-switch {
+  display: block;
+}
+
+.settings-form.is-loading .switch-track {
+  opacity: 0;
+}
+
+.skeleton {
+  position: relative;
+  overflow: hidden;
+  background: #e9eff6;
+}
+
+.skeleton::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.66), transparent);
+  content: "";
+  transform: translateX(-100%);
+  animation: skeleton-shimmer 1.35s ease-in-out infinite;
 }
 
 .form-actions {
@@ -652,6 +706,45 @@ input[type="text"]:focus {
   text-align: center;
 }
 
+.session-skeleton-row {
+  pointer-events: none;
+}
+
+.session-skeleton-row td {
+  height: 66px;
+}
+
+.skeleton-table-line {
+  display: block;
+  height: 11px;
+  border-radius: 4px;
+}
+
+.skeleton-table-line.is-device {
+  width: min(190px, 74%);
+}
+
+.skeleton-table-line.is-device-meta {
+  width: min(132px, 58%);
+  height: 8px;
+  margin-top: 7px;
+}
+
+.skeleton-table-line.is-ip {
+  width: min(92px, 72%);
+}
+
+.skeleton-table-line.is-time {
+  width: min(132px, 78%);
+}
+
+.skeleton-table-line.is-action {
+  width: 68px;
+  height: 31px;
+  margin-left: auto;
+  border-radius: 6px;
+}
+
 .right-drawer {
   position: fixed;
   inset: 0;
@@ -808,14 +901,9 @@ body.sidebar-open {
   overflow: hidden;
 }
 
-@keyframes enter-up {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
+@keyframes skeleton-shimmer {
   to {
-    opacity: 1;
-    transform: translateY(0);
+    transform: translateX(100%);
   }
 }
 

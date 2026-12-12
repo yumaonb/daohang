@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>登录设备 · __SITE_TITLE__</title>
-  <link rel="stylesheet" href="/assets/settings.css">
+  <link rel="stylesheet" href="/assets/settings.css?v=20261212-1">
   <link rel="stylesheet" href="/assets/toast.css?v=20261205-3">
   <script src="/assets/toast.js?v=20261205-2" defer></script>
-  <script src="/assets/settings.js?v=20261205-2" defer></script>
+  <script src="/assets/settings.js?v=20261212-1" defer></script>
 </head>
 <body class="settings-page">
   <button class="settings-backdrop" id="settings-backdrop" type="button" aria-label="关闭设置导航" tabindex="-1"></button>
@@ -61,9 +61,30 @@
               <th scope="col">操作</th>
             </tr>
           </thead>
-          <tbody id="sessions-body">
-            <tr>
-              <td colspan="4" class="table-empty">正在加载设备…</td>
+          <tbody id="sessions-body" aria-busy="true">
+            <tr class="session-skeleton-row" aria-hidden="true">
+              <td><span class="skeleton skeleton-table-line is-device"></span><span class="skeleton skeleton-table-line is-device-meta"></span></td>
+              <td><span class="skeleton skeleton-table-line is-ip"></span></td>
+              <td><span class="skeleton skeleton-table-line is-time"></span></td>
+              <td class="session-action-cell"><span class="skeleton skeleton-table-line is-action"></span></td>
+            </tr>
+            <tr class="session-skeleton-row" aria-hidden="true">
+              <td><span class="skeleton skeleton-table-line is-device"></span><span class="skeleton skeleton-table-line is-device-meta"></span></td>
+              <td><span class="skeleton skeleton-table-line is-ip"></span></td>
+              <td><span class="skeleton skeleton-table-line is-time"></span></td>
+              <td class="session-action-cell"><span class="skeleton skeleton-table-line is-action"></span></td>
+            </tr>
+            <tr class="session-skeleton-row" aria-hidden="true">
+              <td><span class="skeleton skeleton-table-line is-device"></span><span class="skeleton skeleton-table-line is-device-meta"></span></td>
+              <td><span class="skeleton skeleton-table-line is-ip"></span></td>
+              <td><span class="skeleton skeleton-table-line is-time"></span></td>
+              <td class="session-action-cell"><span class="skeleton skeleton-table-line is-action"></span></td>
+            </tr>
+            <tr class="session-skeleton-row" aria-hidden="true">
+              <td><span class="skeleton skeleton-table-line is-device"></span><span class="skeleton skeleton-table-line is-device-meta"></span></td>
+              <td><span class="skeleton skeleton-table-line is-ip"></span></td>
+              <td><span class="skeleton skeleton-table-line is-time"></span></td>
+              <td class="session-action-cell"><span class="skeleton skeleton-table-line is-action"></span></td>
             </tr>
           </tbody>
         </table>

@@ -80,10 +80,6 @@ body {
   background: #1248b4;
 }
 
-.login-submit:active {
-  transform: translateY(1px);
-}
-
 .login-submit:disabled {
   cursor: not-allowed;
   opacity: 0.55;

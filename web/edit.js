@@ -7,8 +7,7 @@
   const DROP_HYSTERESIS = 14;
 
   const elements = {
-    categories: document.getElementById("categories"),
-    meta: document.getElementById("hero-meta")
+    categories: document.getElementById("categories")
   };
 
   const ICON_PATHS = Object.freeze({
@@ -59,6 +58,7 @@
   let linkDialogBookmark = null;
   let linkDialogTrigger = null;
   let linkDialogOriginalURL = "";
+  let linkDialogPointerStartedOutside = false;
 
   let categoryNodes;
   let bookmarkNodes;
@@ -142,6 +142,7 @@
       linkDialogBookmark = null;
       linkDialogTrigger = null;
       linkDialogOriginalURL = "";
+      linkDialogPointerStartedOutside = false;
     }
     if (!editorToolbar) return;
     editorToolbar.remove();
@@ -213,6 +214,12 @@
     });
   }
 
+  function isOutsideLinkDialog(event) {
+    const rect = linkDialog.getBoundingClientRect();
+    return event.clientX < rect.left || event.clientX > rect.right ||
+      event.clientY < rect.top || event.clientY > rect.bottom;
+  }
+
   function installLinkDialog() {
     if (linkDialog) return;
 
@@ -273,17 +280,24 @@
       event.preventDefault();
       closeLinkDialog(false);
     });
+    // Only a gesture that starts on the backdrop can close the dialog.
+    linkDialog.addEventListener("pointerdown", (event) => {
+      linkDialogPointerStartedOutside = event.target === linkDialog && isOutsideLinkDialog(event);
+    });
+    linkDialog.addEventListener("pointercancel", () => {
+      linkDialogPointerStartedOutside = false;
+    });
     linkDialog.addEventListener("click", (event) => {
-      if (event.target !== linkDialog) return;
-      const rect = linkDialog.getBoundingClientRect();
-      const outside = event.clientX < rect.left || event.clientX > rect.right ||
-        event.clientY < rect.top || event.clientY > rect.bottom;
-      if (outside) closeLinkDialog(false);
+      const startedOutside = linkDialogPointerStartedOutside;
+      linkDialogPointerStartedOutside = false;
+      if (!startedOutside || event.target !== linkDialog || !isOutsideLinkDialog(event)) return;
+      closeLinkDialog(false);
     });
     linkDialog.addEventListener("close", () => {
       const trigger = linkDialogTrigger;
       linkDialogBookmark = null;
       linkDialogTrigger = null;
+      linkDialogPointerStartedOutside = false;
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     });
   }
@@ -297,6 +311,7 @@
     linkDialogOriginalURL = bookmark.url;
     linkDialogName.textContent = bookmark.name || "未命名站点";
     linkDialogInput.value = bookmark.url;
+    linkDialogPointerStartedOutside = false;
     linkDialog.showModal();
     focusInput(linkDialogInput);
   }

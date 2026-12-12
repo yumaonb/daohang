@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>站点设置 · __SITE_TITLE__</title>
-  <link rel="stylesheet" href="/assets/settings.css">
+  <link rel="stylesheet" href="/assets/settings.css?v=20261212-1">
   <link rel="stylesheet" href="/assets/toast.css?v=20261205-3">
   <script src="/assets/toast.js?v=20261205-2" defer></script>
-  <script src="/assets/settings.js?v=20261205-2" defer></script>
+  <script src="/assets/settings.js?v=20261212-1" defer></script>
 </head>
 <body class="settings-page">
   <button class="settings-backdrop" id="settings-backdrop" type="button" aria-label="关闭设置导航" tabindex="-1"></button>
@@ -41,14 +41,17 @@
 
   <main class="settings-main">
     <section class="settings-panel">
-      <form class="settings-form" id="site-form">
+      <form class="settings-form is-loading" id="site-form" aria-busy="true">
         <label class="field" for="site-title">
-          <span>站点标题</span>
-          <input id="site-title" name="site_title" type="text" maxlength="30" autocomplete="off" required>
+          <span class="field-label">站点标题</span>
+          <span class="field-control">
+            <input id="site-title" name="site_title" type="text" maxlength="30" autocomplete="off" required disabled>
+            <span class="skeleton skeleton-field" aria-hidden="true"></span>
+          </span>
           <small>1–30 个字符，保存后立即更新页面标题。</small>
         </label>
         <div class="form-actions">
-          <button class="button button-primary" id="save-site-button" type="submit">保存设置</button>
+          <button class="button button-primary" id="save-site-button" type="submit" disabled>保存设置</button>
         </div>
       </form>
       <p class="status" id="site-status" role="status"></p>

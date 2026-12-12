@@ -4,7 +4,6 @@
   const elements = {
     categories: document.getElementById("categories"),
     status: document.getElementById("status"),
-    meta: document.getElementById("hero-meta"),
     logout: document.getElementById("logout-button"),
     search: document.getElementById("search-input"),
     searchForm: document.getElementById("search-form"),
@@ -63,6 +62,36 @@
     if (className) node.className = className;
     if (text !== undefined) node.textContent = text;
     return node;
+  }
+
+  function createNavigationSkeleton() {
+    const fragment = document.createDocumentFragment();
+    for (let categoryIndex = 0; categoryIndex < 3; categoryIndex += 1) {
+      const section = element("section", "category category-skeleton");
+      section.setAttribute("aria-hidden", "true");
+
+      const head = element("div", "category-head");
+      head.append(
+        element("span", "skeleton skeleton-category-title"),
+        element("span", "skeleton skeleton-category-count")
+      );
+
+      const list = element("div", "bookmarks");
+      for (let bookmarkIndex = 0; bookmarkIndex < 6; bookmarkIndex += 1) {
+        const card = element("div", "bookmark skeleton-bookmark");
+        const copy = element("span", "bookmark-text");
+        copy.append(
+          element("span", "skeleton skeleton-bookmark-name"),
+          element("span", "skeleton skeleton-bookmark-description")
+        );
+        card.append(copy);
+        list.append(card);
+      }
+
+      section.append(head, list);
+      fragment.append(section);
+    }
+    return fragment;
   }
 
   function cloneNavigation(value) {
@@ -403,7 +432,6 @@
     cancelReadOnlyRender();
     buildCategoryNavigation();
     const sourceCategories = state.saved.categories;
-    elements.meta.hidden = true;
     if (sourceCategories.length === 0) {
       elements.categories.replaceChildren(
         element("div", "empty", "还没有导航数据。点击“编辑导航”开始添加分类和站点。")
@@ -439,7 +467,7 @@
 
     const style = document.createElement("link");
     style.rel = "stylesheet";
-    style.href = "/assets/edit.css?v=20261205-3";
+    style.href = "/assets/edit.css?v=20261212-2";
 
     const stylePromise = new Promise((resolve, reject) => {
       style.addEventListener("load", resolve, { once: true });
@@ -449,7 +477,7 @@
 
     const scriptPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = "/assets/edit.js?v=20261205-5";
+      script.src = "/assets/edit.js?v=20261212-1";
       script.async = true;
       script.addEventListener("load", resolve, { once: true });
       script.addEventListener("error", () => reject(new Error("编辑模式加载失败")), { once: true });
@@ -517,7 +545,8 @@
   }
 
   async function load() {
-    elements.categories.replaceChildren(element("div", "empty", "正在加载导航数据…"));
+    elements.categories.setAttribute("aria-busy", "true");
+    elements.categories.replaceChildren(createNavigationSkeleton());
     try {
       const data = await requestJSON("/api/data", {
         headers: { Accept: "application/json" }
@@ -530,9 +559,9 @@
     } catch (error) {
       if (error.message === "unauthorized") return;
       elements.categories.replaceChildren(element("div", "empty", "暂时无法读取导航数据"));
-      elements.meta.textContent = "加载失败";
       setStatus("加载失败，请刷新页面后重试", "error");
     } finally {
+      elements.categories.removeAttribute("aria-busy");
       syncChrome();
     }
   }
