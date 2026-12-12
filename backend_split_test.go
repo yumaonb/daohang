@@ -61,6 +61,7 @@ func assertSplitCORS(t *testing.T, header http.Header) {
 	if header.Get("Access-Control-Allow-Origin") != "https://pages.example.com" ||
 		header.Get("Access-Control-Allow-Credentials") != "true" ||
 		!splitHeaderHasToken(header, "Access-Control-Expose-Headers", "ETag") ||
+		!splitHeaderHasToken(header, "Access-Control-Expose-Headers", "X-Navigation-Version") ||
 		!splitHeaderHasToken(header, "Vary", "Origin") {
 		t.Fatalf("missing credentialed CORS response headers: %+v", header)
 	}
@@ -97,8 +98,8 @@ func TestBackendSplitDataETagAndSavePreconditions(t *testing.T) {
 	s.store.cfgMu.Unlock()
 
 	first := splitRequest(t, s, http.MethodGet, "/api/data", "", "https://pages.example.com")
-	if first.Code != http.StatusOK || first.Header().Get("ETag") == "" || first.Body.String() != "{\"categories\":[]}\n" {
-		t.Fatalf("initial data response: status=%d etag=%q body=%q", first.Code, first.Header().Get("ETag"), first.Body.String())
+	if first.Code != http.StatusOK || first.Header().Get("ETag") == "" || first.Header().Get("X-Navigation-Version") != first.Header().Get("ETag") || first.Body.String() != "{\"categories\":[]}\n" {
+		t.Fatalf("initial data response: status=%d etag=%q version=%q body=%q", first.Code, first.Header().Get("ETag"), first.Header().Get("X-Navigation-Version"), first.Body.String())
 	}
 	initialTag := first.Header().Get("ETag")
 	assertSplitCORS(t, first.Header())
@@ -111,7 +112,7 @@ func TestBackendSplitDataETagAndSavePreconditions(t *testing.T) {
 	conditional.Header.Set("Accept-Encoding", "gzip")
 	conditionalResponse := httptest.NewRecorder()
 	splitHandler(s).ServeHTTP(conditionalResponse, conditional)
-	if conditionalResponse.Code != http.StatusNotModified || conditionalResponse.Body.Len() != 0 || conditionalResponse.Header().Get("ETag") != initialTag {
+	if conditionalResponse.Code != http.StatusNotModified || conditionalResponse.Body.Len() != 0 || conditionalResponse.Header().Get("ETag") != initialTag || conditionalResponse.Header().Get("X-Navigation-Version") != initialTag {
 		t.Fatalf("conditional GET: status=%d etag=%q body=%q", conditionalResponse.Code, conditionalResponse.Header().Get("ETag"), conditionalResponse.Body.String())
 	}
 	assertSplitCORS(t, conditionalResponse.Header())
@@ -154,7 +155,7 @@ func TestBackendSplitDataETagAndSavePreconditions(t *testing.T) {
 		t.Fatalf("save response contract: %+v err=%v", saved, err)
 	}
 	newTag := saveResponse.Header().Get("ETag")
-	if newTag == "" || newTag == initialTag {
+	if newTag == "" || newTag == initialTag || saveResponse.Header().Get("X-Navigation-Version") != newTag {
 		t.Fatalf("save did not publish a new ETag: old=%q new=%q", initialTag, newTag)
 	}
 

@@ -1300,6 +1300,7 @@ func (s *server) handleData(w http.ResponseWriter, r *http.Request) {
 	}
 	snapshot := s.store.navigationSnapshot()
 	w.Header().Set("ETag", snapshot.etag)
+	w.Header().Set("X-Navigation-Version", snapshot.etag)
 	w.Header().Set("Cache-Control", "private, no-store")
 	if entityTagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), snapshot.etag, true) {
 		w.WriteHeader(http.StatusNotModified)
@@ -1510,6 +1511,7 @@ func (s *server) handleSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("ETag", snapshot.etag)
+	w.Header().Set("X-Navigation-Version", snapshot.etag)
 	writeJSON(w, http.StatusOK, struct {
 		OK   bool            `json:"ok"`
 		Data json.RawMessage `json:"data"`
@@ -2155,7 +2157,7 @@ func (s *server) withCORS(next http.Handler) http.Handler {
 		if origin != "" {
 			w.Header().Set("Access-Control-Allow-Origin", strings.TrimSpace(origin))
 			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Expose-Headers", "ETag")
+			w.Header().Set("Access-Control-Expose-Headers", "ETag, X-Navigation-Version")
 		}
 		if r.Method != http.MethodOptions {
 			next.ServeHTTP(w, r)

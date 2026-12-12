@@ -134,6 +134,14 @@
     return typeof value === "string" && value.length <= 512 && /^"[^"\x00-\x20\x7f]*"$/.test(value);
   }
 
+  function responseVersion(response) {
+    for (const name of ["X-Navigation-Version", "ETag"]) {
+      const value = response.headers.get(name);
+      if (validETag(value)) return value;
+    }
+    return null;
+  }
+
   function validRecord(record) {
     try {
       if (!scope || !record || record.schemaVersion !== SCHEMA || record.scope !== scope ||
@@ -372,11 +380,12 @@
       let etag;
       if (response.status === 304 && cached) {
         data = cached.data;
-        etag = response.headers.get("ETag") || cached.etag;
-        if (etag !== cached.etag) throw fault("INVALID_ETAG", "导航版本响应异常");
+        const confirmedVersion = responseVersion(response);
+        if (confirmedVersion && confirmedVersion !== cached.etag) throw fault("INVALID_ETAG", "导航版本响应异常");
+        etag = cached.etag;
       } else {
         data = normalize(await responseJSON(response));
-        etag = response.headers.get("ETag");
+        etag = responseVersion(response);
       }
       if (!validETag(etag)) throw fault("INVALID_ETAG", "导航响应缺少有效版本号，请重新加载");
       check(token, marker);
@@ -452,7 +461,7 @@
       check(token, marker);
       if (payload?.ok !== true) throw fault("INVALID_DATA", "保存响应无效，请重新加载导航");
       const normalized = normalize(payload.data);
-      const confirmedETag = response.headers.get("ETag");
+      const confirmedETag = responseVersion(response);
       if (!validETag(confirmedETag)) throw fault("INVALID_ETAG", "保存响应缺少有效版本号，请重新加载");
       await disk(async () => {
         check(token, marker);

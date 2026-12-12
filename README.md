@@ -123,7 +123,7 @@ npx wrangler pages deploy dist/pages --project-name=YOUR_PAGES_PROJECT
 
 `API_BASE` 仅用于构建，不读取服务器 `.env` 文件；显式传入 `--api-base=` 可覆盖已有环境变量并恢复同源。`/config.js` 由静态构建生成并在共享脚本之前注入，源 HTML 无需引用它；单体部署没有此文件时由 API 客户端默认使用同源地址。
 
-前端域名和 API 必须分别配置并使用 HTTPS；玩客云 API 必须能由用户浏览器直接访问，Pages 不会代理、公开或打通内网 API。当前前端已统一使用可配置 API 基址和凭据请求，Go 后端已实现凭据 CORS/OPTIONS、ETag 条件读取和版本冲突保护。部署时在 `SITE_ORIGINS` 精确允许 Pages 的浏览器来源，并确认后端部署和防火墙/反向代理可达后再切换前端。
+前端域名和 API 必须分别配置并使用 HTTPS；玩客云 API 必须能由用户浏览器直接访问，Pages 不会代理、公开或打通内网 API。当前前端已统一使用可配置 API 基址和凭据请求，Go 后端已实现凭据 CORS/OPTIONS、ETag 条件读取和版本冲突保护。导航版本通过 `X-Navigation-Version` 单独提供，避免 CDN 将表示层 ETag 弱化后影响保存校验。部署时在 `SITE_ORIGINS` 精确允许 Pages 的浏览器来源，并确认后端部署和防火墙/反向代理可达后再切换前端。
 
 建议使用同一注册域下的 HTTPS 子域，例如 `nav.example.com` 和 `api.example.com`。它们是不同 origin，前端请求仍需要 API 正确配置 CORS 和 credentials；同站点子域通常不因跨 origin 本身就要求扩大 Cookie Domain。若使用 `pages.dev` 与另一个站点的 API，则可能受浏览器第三方 Cookie 策略影响，不能假定 `SameSite=None` 可绕过浏览器限制。登录仍由 API 的 HttpOnly 会话 Cookie 和服务器鉴权控制。详见 [Fetch credentials/CORS](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch#including_credentials) 与 [Cloudflare Pages headers](https://developers.cloudflare.com/pages/configuration/headers/) 文档。
 
@@ -140,7 +140,7 @@ node --test tests/settings-login.test.mjs tests/navigation-cache.test.cjs
 
 `/api/site` 返回最小公开元数据 `siteTitle`、`passwordEnabled`，用于静态页标题和无密码登录跳转；不公开管理配置。站点设置加载、保存后使用服务器确认的 `config.site_title` 更新当前页面标题和品牌文字，其他页面下次加载时读取新标题。
 
-保存 `/api/save` 必须带读取时取得的 `If-Match` 版本：缺少版本返回 `428`，版本冲突返回 `412`，不会覆盖其他设备的新数据。成功响应包含服务器确认的规范化导航和新 ETag。更新后端时应同步发布新版嵌入式前端或 Pages 产物；旧编辑器需刷新后再保存。
+保存 `/api/save` 必须带读取时取得的 `If-Match` 版本：缺少版本返回 `428`，版本冲突返回 `412`，不会覆盖其他设备的新数据。成功响应包含服务器确认的规范化导航和新版本。更新后端时应同步发布新版嵌入式前端或 Pages 产物；旧编辑器需刷新后再保存。
 
 ### 本机导航缓存
 

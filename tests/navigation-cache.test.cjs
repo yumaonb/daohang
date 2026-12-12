@@ -431,6 +431,39 @@ test("save without a current ETag refuses an unsafe write", async () => {
   await assert.rejects(app.window.NavData.save(navigation("unsafe")), (error) => error.code === "RELOAD_REQUIRED");
 });
 
+test("strong navigation version header survives a weak ETag from an intermediary", async () => {
+  let getCount = 0;
+  let ifNoneMatch;
+  let ifMatch;
+  const app = setup({ fetch: async (_url, options) => {
+    if (options.method === "POST") {
+      ifMatch = options.headers["If-Match"];
+      return new Response(JSON.stringify({ ok: true, data: navigation("saved") }), {
+        headers: { ETag: 'W/"v2"', "X-Navigation-Version": '"v2"' }
+      });
+    }
+    getCount++;
+    if (getCount === 1) {
+      return new Response(JSON.stringify(navigation("loaded")), {
+        headers: { ETag: 'W/"v1"', "X-Navigation-Version": '"v1"' }
+      });
+    }
+    ifNoneMatch = options.headers["If-None-Match"];
+    return new Response(null, {
+      status: 304,
+      headers: { ETag: 'W/"v1"', "X-Navigation-Version": '"v1"' }
+    });
+  } });
+
+  await app.window.NavData.load();
+  assert.equal(app.window.NavData.getStatus().etag, '"v1"');
+  await app.window.NavData.load({ force: true });
+  assert.equal(ifNoneMatch, '"v1"');
+  await app.window.NavData.save(navigation("draft"));
+  assert.equal(ifMatch, '"v1"');
+  assert.equal(app.window.NavData.getStatus().etag, '"v2"');
+});
+
 test("API errors preserve status and payload; non-login 401 clears and redirects", async () => {
   const app = setup({ fetch: async () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 }) });
   await assert.rejects(app.window.NavAPI.requestJSON("/api/data"), (error) => error.status === 401 && error.payload.error === "unauthorized");
