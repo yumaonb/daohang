@@ -640,6 +640,8 @@
 
   function openSettings() {
     window.clearTimeout(state.settingsCloseTimer);
+    const settingsStyle = document.querySelector('link[data-settings-modal-style="true"]');
+    if (settingsStyle) settingsStyle.disabled = false;
     elements.settingsModal.hidden = false;
     elements.settingsModalLoading.hidden = state.settingsLoaded;
     elements.settingsModal.setAttribute("aria-busy", String(!state.settingsLoaded));
@@ -655,7 +657,11 @@
     document.body.classList.remove("settings-modal-open");
     elements.settingsTrigger.focus();
     state.settingsCloseTimer = window.setTimeout(() => {
-      if (!elements.settingsModal.classList.contains("is-open")) elements.settingsModal.hidden = true;
+      if (!elements.settingsModal.classList.contains("is-open")) {
+        elements.settingsModal.hidden = true;
+        const style = document.querySelector('link[data-settings-modal-style="true"]');
+        if (style) style.disabled = true;
+      }
     }, 200);
   }
 
