@@ -123,7 +123,7 @@
         await window.NavData.clear("settings");
         const warning = storageWarning(window.NavData.getStatus());
         lastWarning = warning;
-        setStatus(status, warning || "本机导航缓存已清除。下次进入导航页时才会重新加载。", warning ? "error" : "success");
+        setStatus(status, warning || "本机导航数据已清除，点击刷新可重新加载。", warning ? "error" : "success");
       } catch {
         setStatus(status, "清除本机缓存失败，请重试。", "error");
       } finally {

@@ -321,7 +321,7 @@ button:disabled:hover,
     0 -5px currentColor;
 }
 
-.field-switch {
+.field.field-switch {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -418,12 +418,6 @@ button:disabled:hover,
   background: var(--surface);
 }
 
-.settings-modal .settings-main {
-  width: 100%;
-  margin: 0;
-  padding: 22px 24px;
-}
-
 .settings-modal .settings-panel {
   width: 100%;
   border: 0;
@@ -433,13 +427,48 @@ button:disabled:hover,
 }
 
 .settings-modal .cache-settings {
-  margin-top: 22px;
-  border-top: 1px solid var(--line);
-  padding-top: 20px;
+  margin: 0;
+  border: 0;
+  padding: 0;
 }
 
 .settings-modal .settings-form {
   max-width: none;
+  gap: 0;
+}
+
+.settings-modal .field {
+  max-width: 520px;
+  padding: 18px 0;
+}
+
+.settings-section-heading {
+  margin-bottom: 8px;
+}
+
+.settings-section-heading h1 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1.08rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.settings-modal .settings-panel-head {
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.settings-modal .session-table {
+  min-width: 620px;
+}
+
+.settings-modal .cache-settings .field {
+  max-width: 620px;
+}
+
+.settings-modal .cache-actions {
+  margin-top: 18px;
 }
 
 .settings-modal .right-drawer {
@@ -447,8 +476,8 @@ button:disabled:hover,
 }
 
 @media (max-width: 600px) {
-  .settings-modal .settings-main {
-    padding: 18px 16px 22px;
+  .settings-modal .field {
+    max-width: none;
   }
 }
 
@@ -1033,6 +1062,10 @@ body.sidebar-open {
     flex-direction: column;
   }
 
+  .settings-modal .settings-panel-head {
+    align-items: flex-start;
+  }
+
   .settings-toolbar {
     justify-content: flex-start;
   }
@@ -1049,6 +1082,82 @@ body.sidebar-open {
 
   .settings-toolbar .button {
     flex: 1 1 auto;
+  }
+
+  .settings-modal .session-table {
+    min-width: 0;
+    table-layout: auto;
+  }
+
+  .settings-modal .session-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    clip-path: inset(50%);
+  }
+
+  .settings-modal .session-table tbody {
+    display: grid;
+    gap: 9px;
+    padding: 9px;
+  }
+
+  .settings-modal .session-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: #fff;
+  }
+
+  .settings-modal .session-table tbody td {
+    min-width: 0;
+    border: 0;
+    padding: 9px 10px;
+  }
+
+  .settings-modal .session-table tbody td:first-child,
+  .settings-modal .session-table tbody td:last-child,
+  .settings-modal .session-table tbody td.table-empty {
+    grid-column: 1 / -1;
+  }
+
+  .settings-modal .session-table tbody td:nth-child(2)::before,
+  .settings-modal .session-table tbody td:nth-child(3)::before {
+    display: block;
+    margin-bottom: 3px;
+    color: var(--muted);
+    font-size: 0.67rem;
+    font-weight: 600;
+  }
+
+  .settings-modal .session-table tbody td:nth-child(2)::before {
+    content: "IP 地址";
+  }
+
+  .settings-modal .session-table tbody td:nth-child(3)::before {
+    content: "最后活跃";
+  }
+
+  .settings-modal .session-table .session-action-cell {
+    text-align: left;
+  }
+
+  .settings-modal .session-table .session-action-cell .button {
+    width: 100%;
+  }
+
+  .settings-modal .session-table .session-skeleton-row {
+    min-height: 112px;
+  }
+
+  .settings-modal .session-table .session-skeleton-row td:nth-child(2),
+  .settings-modal .session-table .session-skeleton-row td:nth-child(3) {
+    display: none;
   }
 
   .drawer-header {

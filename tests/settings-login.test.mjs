@@ -143,10 +143,18 @@ test("cache controls follow asynchronous status updates and do not refill after 
   app.state.persistent = false;
   app.emit({ type: "cleared", reason: "persistence-off" });
   assert.equal(app.elements["navigation-cache-enabled"].checked, false);
+  app.data.clear = async (reason) => {
+    assert.equal(reason, "settings");
+    app.state.retained = false;
+    app.emit({ type: "cleared", reason });
+  };
+  const toastCount = app.toasts.length;
   await app.elements["clear-navigation-cache"].dispatch("click");
   assert.equal(status.textContent, "");
-  assert.match(app.toasts.at(-1).message, /已清除/);
-  assert.equal(app.toasts.at(-1).kind, "success");
+  assert.deepEqual(app.toasts.slice(toastCount), [{
+    message: "本机导航数据已清除，点击刷新可重新加载。",
+    kind: "success"
+  }]);
   assert.ok(app.requests.every(({ url }) => url !== "/api/data"));
 });
 
@@ -162,14 +170,17 @@ test("resolved clear and disable operations with storageError never report succe
   assert.match(app.toasts.at(-1).message, /未确认/);
   assert.doesNotMatch(app.toasts.at(-1).message, /已清除/);
   assert.equal(app.toasts.at(-1).kind, "error");
+  assert.equal(app.toasts.length, 1);
   app.elements["navigation-cache-enabled"].checked = false;
   await app.elements["navigation-cache-enabled"].dispatch("change");
   assert.equal(status.textContent, "");
   assert.match(app.toasts.at(-1).message, /未确认/);
   assert.doesNotMatch(app.toasts.at(-1).message, /已清除/);
+  assert.equal(app.toasts.length, 2);
+  assert.ok(app.toasts.every(({ kind }) => kind === "error"));
 });
 
-test("cache storage warnings use deduplicated toasts instead of inline status", () => {
+test("cache storage warnings use deduplicated toasts and clearing never reports success", async () => {
   const app = setup("settings", {
     ids: ["navigation-cache-enabled", "clear-navigation-cache", "navigation-cache-status"],
     cacheState: { storageAvailable: false }, requestJSON: () => ({})
@@ -181,6 +192,12 @@ test("cache storage warnings use deduplicated toasts instead of inline status", 
   app.events.pageshow();
   assert.equal(app.toasts.length, 1);
   assert.equal(app.elements["navigation-cache-status"].textContent, "");
+
+  await app.elements["clear-navigation-cache"].dispatch("click");
+  assert.equal(app.toasts.length, 2);
+  assert.equal(app.toasts[1].kind, "error");
+  assert.doesNotMatch(app.toasts[1].message, /已清除/);
+  assert.equal(app.toasts.some(({ kind }) => kind === "success"), false);
 });
 
 test("login errors use the right-side toast without inline status", async () => {

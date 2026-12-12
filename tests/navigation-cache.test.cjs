@@ -121,12 +121,14 @@ class FakeChannel {
   close() { this.shared.channels = this.shared.channels.filter((item) => item !== this); }
 }
 
-function setup({ persistent = false, fetch, apiBase = "https://api.example.test", shared, seed, stores, blocked = false,
+function setup({ persistent, fetch, apiBase = "https://api.example.test", shared, seed, stores, blocked = false,
   noIndexedDB = false, broadcastOnly = false } = {}) {
   shared ||= { db: new FakeDB({ stores, blocked }), local: new Map(), channels: [], windows: [] };
   const db = shared.db;
   const local = shared.local;
-  if (persistent && !local.has("navigation-cache-persistent")) local.set("navigation-cache-persistent", "true");
+  if (typeof persistent === "boolean" && !local.has("navigation-cache-persistent")) {
+    local.set("navigation-cache-persistent", String(persistent));
+  }
   if (seed) db.records.set("navigation/current", structuredClone(seed));
   const listeners = new Map();
   const location = { origin: "https://front.example.test", assigns: [], assign(path) { this.assigns.push(path); } };
@@ -162,6 +164,15 @@ function setup({ persistent = false, fetch, apiBase = "https://api.example.test"
     },
     localStorage: {
       getItem(key) { return local.get(key) ?? null; },
+      removeItem(key) {
+        const oldValue = local.get(key) ?? null;
+        local.delete(key);
+        for (const entry of broadcastOnly ? [] : shared.windows) {
+          if (entry.window !== window) {
+            for (const fn of entry.listeners.get("storage") || []) fn({ key, oldValue, newValue: null });
+          }
+        }
+      },
       setItem(key, value) {
         const oldValue = local.get(key) ?? null;
         local.set(key, String(value));
@@ -200,6 +211,55 @@ const settle = async (app) => {
   for (let i = 0; i < 200 && app.window.NavData.getStatus().refreshing; i++) await tick();
   assert.equal(app.window.NavData.getStatus().refreshing, false);
 };
+
+test("a missing preference enables persistence and reuses navigation after reload", async () => {
+  let fetches = 0;
+  const app = setup({ fetch: async () => { fetches++; return jsonResponse(navigation("cached")); } });
+  assert.equal(app.local.has("navigation-cache-persistent"), false);
+  assert.equal(app.window.NavData.isPersistent(), true);
+  await app.window.NavData.load();
+  assert.equal(app.window.NavData.getStatus().retained, true);
+  assert.equal(app.db.records.size, 1);
+
+  const reloaded = setup({ shared: app.shared, fetch: async () => { throw new Error("unexpected fetch"); } });
+  assert.equal((await reloaded.window.NavData.load()).categories[0].bookmarks[0].name, "cached");
+  assert.equal(reloaded.window.NavData.isPersistent(), true);
+  assert.equal(fetches, 1);
+});
+
+test("an explicit false preference stays off through load, save, and reload", async () => {
+  const app = setup({ persistent: false, fetch: async (_url, options) => options.method === "POST"
+    ? jsonResponse({ ok: true, data: navigation("saved") }, '"v2"') : jsonResponse(navigation("online")) });
+  await app.window.NavData.load();
+  await app.window.NavData.save(navigation("draft"));
+  assert.equal(app.window.NavData.isPersistent(), false);
+  assert.equal(app.db.records.size, 0);
+
+  const reloaded = setup({ shared: app.shared });
+  await reloaded.window.NavData.load();
+  assert.equal(reloaded.window.NavData.isPersistent(), false);
+  assert.equal(reloaded.local.get("navigation-cache-persistent"), "false");
+  assert.equal(reloaded.db.records.size, 0);
+});
+
+for (const preference of ["false", "true", null]) {
+  test(`preference-only storage changes treat ${JSON.stringify(preference)} consistently with startup`, async () => {
+    const enabled = preference !== "false";
+    const app = setup({ persistent: !enabled });
+    await app.window.NavData.load();
+    const other = setup({ shared: app.shared });
+    await other.window.NavData.load();
+    const changed = new Promise((resolve) => app.window.NavData.subscribe((event) => {
+      if (event.type === "invalidated" && event.reason === (enabled ? "persistence-on" : "persistence-off")) resolve();
+    }));
+    if (preference === null) other.window.localStorage.removeItem("navigation-cache-persistent");
+    else other.window.localStorage.setItem("navigation-cache-persistent", preference);
+    await changed;
+    await app.window.NavData.load();
+    assert.equal(app.window.NavData.isPersistent(), enabled);
+    assert.equal(app.db.records.size, enabled ? 1 : 0);
+  });
+}
 
 test("100 saves overwrite one fixed snapshot record", async () => {
   let version = 0;
@@ -305,9 +365,9 @@ test("turning persistence off removes the record but keeps memory data", async (
   assert.deepEqual(JSON.parse(JSON.stringify(await app.window.NavData.load())), { categories: [] });
 });
 
-test("a fresh default-off page can enable persistence using the existing empty-disk control marker", async () => {
+test("a fresh explicitly opted-out page can enable persistence using the existing empty-disk control marker", async () => {
   let fetches = 0;
-  const first = setup({ fetch: async () => { fetches++; return jsonResponse(navigation("online")); } });
+  const first = setup({ persistent: false, fetch: async () => { fetches++; return jsonResponse(navigation("online")); } });
   await first.window.NavData.load();
   assert.equal(first.window.NavData.isPersistent(), false);
   assert.equal(first.db.records.size, 0);
@@ -718,8 +778,8 @@ test("turning persistence off clears other tabs and no tab recreates a disk copy
   assert.equal(tabB.db.records.size, 0);
 });
 
-test("default-off startup removes an old snapshot without fetching or writing a new one", async () => {
-  const app = setup({ seed: {
+test("explicitly opted-out startup removes an old snapshot without fetching or writing a new one", async () => {
+  const app = setup({ persistent: false, seed: {
     schemaVersion: 1, scope: "https://api.example.test", revision: "old", etag: '"old"',
     data: navigation("private"), lastCheckedAt: Date.now() - 1000
   } });
@@ -731,8 +791,8 @@ test("default-off startup removes an old snapshot without fetching or writing a 
   assert.equal(app.db.records.size, 0);
 });
 
-test("IndexedDB absent with default-off still supports load, save, and clear", async () => {
-  const app = setup({ noIndexedDB: true, fetch: async (_url, options) => options.method === "POST"
+test("IndexedDB absent with explicit opt-out still supports load, save, and clear", async () => {
+  const app = setup({ persistent: false, noIndexedDB: true, fetch: async (_url, options) => options.method === "POST"
     ? jsonResponse({ ok: true, data: navigation("saved") }, '"v2"') : jsonResponse(navigation("online")) });
   await app.window.NavData.load();
   await app.window.NavData.save(navigation("draft"));
@@ -744,7 +804,7 @@ test("IndexedDB absent with default-off still supports load, save, and clear", a
 });
 
 test("scope switch retires the old backend tab even with memory-only persistence", async () => {
-  const old = setup();
+  const old = setup({ persistent: false });
   await old.window.NavData.load();
   const fresh = setup({ shared: old.shared, apiBase: "https://other.example.test" });
   await fresh.window.NavData.load();

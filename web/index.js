@@ -556,7 +556,7 @@
     const style = document.createElement("link");
     style.rel = "stylesheet";
     style.dataset.settingsModalStyle = "true";
-    style.href = assetURL("settings.css", "/assets/settings.css?v=20261212-2");
+    style.href = assetURL("settings.css", "/assets/settings.css?v=20261212-3");
     return new Promise((resolve, reject) => {
       style.addEventListener("load", resolve, { once: true });
       style.addEventListener("error", () => {
@@ -580,6 +580,14 @@
       const main = parsed.querySelector(".settings-main");
       if (!main) throw new Error("设置内容格式无效，请重新登录后重试");
       const view = elements.settingsModal.querySelector('[data-settings-view="' + key + '"]');
+      if (key === "security") {
+        const cacheSettings = main.querySelector(".cache-settings");
+        if (cacheSettings) {
+          const cacheView = elements.settingsModal.querySelector('[data-settings-view="cache"]');
+          cacheView.replaceChildren(document.importNode(cacheSettings, true));
+          cacheSettings.remove();
+        }
+      }
       view.replaceChildren(...Array.from(main.children, (child) => document.importNode(child, true)));
       if (key === "devices") {
         const drawer = parsed.querySelector(".right-drawer");
@@ -672,12 +680,12 @@
     for (const tab of elements.settingsModal.querySelectorAll("[data-settings-tab]")) {
       tab.addEventListener("click", () => selectSettingsTab(tab.dataset.settingsTab));
       tab.addEventListener("keydown", (event) => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
         const tabs = Array.from(elements.settingsModal.querySelectorAll("[data-settings-tab]"));
         const index = tabs.indexOf(tab);
         const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
-          : (index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length;
+          : (index + (["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : tabs.length - 1)) % tabs.length;
         selectSettingsTab(tabs[next].dataset.settingsTab, true);
       });
     }
@@ -688,6 +696,7 @@
         return;
       }
       if (event.key !== "Tab") return;
+      if (elements.settingsModal.querySelector(".right-drawer.is-open")) return;
       const focusable = Array.from(elements.settingsModal.querySelectorAll(
         'button:not([disabled]):not([tabindex="-1"]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
       )).filter((node) => !node.hidden && node.getClientRects().length > 0);
@@ -894,7 +903,7 @@
       }
     } else if (event.type === "cleared") {
       clearView();
-      if (!["logout", "logout-all", "unauthorized", "self-revoke"].includes(event.reason)) {
+      if (!["settings", "logout", "logout-all", "unauthorized", "self-revoke"].includes(event.reason)) {
         window.AppToast.show("本机导航数据已清除，点击刷新可重新加载。", "info");
       }
     }

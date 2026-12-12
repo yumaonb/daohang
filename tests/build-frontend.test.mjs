@@ -56,6 +56,43 @@ test("build fingerprints assets and rewrites static and dynamic references", asy
   assert.match(await readFile(path.join(output, "_headers"), "utf8"), /max-age=31536000, immutable/);
 });
 
+test("settings modal has separate categories and fixed responsive scrolling", async (t) => {
+  const root = await fixture(t);
+  const { outputDir } = await buildFrontend({ root });
+  const html = await readFile(path.join(outputDir, "index.html"), "utf8");
+  const appCssName = html.match(/\/assets\/(app\.[a-f0-9]{16}\.css)/)?.[1];
+  const appCss = await readFile(path.join(outputDir, "assets", appCssName), "utf8");
+  const config = JSON.parse(
+    (await readFile(path.join(outputDir, "config.js"), "utf8")).match(/Object\.freeze\((.+)\);/)[1]
+  );
+  const settingsCss = await readFile(path.join(outputDir, "assets", config.assets["settings.css"]), "utf8");
+  const settingsPage = await readFile(path.join(root, "web", "settings.html"), "utf8");
+
+  for (const category of ["security", "cache", "site", "devices"]) {
+    assert.match(html, new RegExp(`data-settings-tab="${category}"`));
+    assert.match(html, new RegExp(`data-settings-view="${category}"`));
+  }
+  const tabs = html.match(/<nav class="settings-modal-tabs"[\s\S]*?<\/nav>/)?.[0];
+  assert.ok(tabs);
+  assert.doesNotMatch(tabs, /<svg/);
+  assert.match(appCss, /height:\s*min\(720px, calc\(100dvh - 32px\)\)/);
+  assert.match(appCss, /width:\s*min\(920px, calc\(100vw - 32px\)\)/);
+  assert.match(appCss, /padding:\s*16px/);
+  assert.match(appCss, /padding:\s*26px 30px/);
+  assert.match(appCss, /padding:\s*18px 16px 22px/);
+  assert.match(appCss, /settings-modal-tab:hover::after/);
+  assert.match(appCss, /\.settings-modal-tab:hover\s*\{[^}]*background:\s*transparent/s);
+  assert.match(appCss, /\.settings-modal-tab:hover\s*\{[^}]*box-shadow:\s*none/s);
+  assert.match(appCss, /@media \(max-width: 600px\)/);
+  assert.match(settingsCss, /session-table tbody tr/);
+  assert.match(settingsCss, /\.field\.field-switch\s*\{[^}]*display:\s*grid/s);
+  assert.match(settingsCss, /grid-template-columns:\s*minmax\(0, 1fr\) minmax\(0, 1fr\)/);
+  assert.match(settingsPage, /id="navigation-cache-enabled"[^>]*\bchecked\b/);
+  assert.match(settingsCss, /\.settings-section-heading\s*\{\s*margin-bottom:\s*8px;/);
+  assert.match(settingsCss, /\.settings-modal \.field\s*\{[^}]*padding:\s*18px 0;/s);
+  assert.doesNotMatch(settingsCss.match(/\.settings-modal \.field\s*\{[^}]*\}/s)?.[0] || "", /border-bottom/);
+});
+
 test("current HTML scripts exist and execute config before api, cache, and page scripts", async (t) => {
   const root = await fixture(t);
   const { outputDir } = await buildFrontend({ root });

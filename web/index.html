@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>__SITE_TITLE__</title>
-  <link rel="stylesheet" href="/assets/app.css?v=20261212-7">
+  <link rel="stylesheet" href="/assets/app.css?v=20261212-11">
   <link rel="stylesheet" href="/assets/toast.css?v=20261212-1">
   <script src="/assets/api.js" defer></script>
   <script src="/assets/navigation-cache.js" defer></script>
@@ -20,8 +20,8 @@
           <svg class="header-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path></svg>
         </button>
         <button class="button button-ghost header-icon-button" id="settings-trigger" type="button" title="设置" aria-label="设置" aria-haspopup="dialog" aria-controls="settings-modal">
-          <svg class="header-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-1.99 1.75l-.16 1.26a7.9 7.9 0 0 0-1.73 1l-1.2-.4a2 2 0 0 0-2.45.94l-.22.38a2 2 0 0 0 .47 2.57l1 .81a7.7 7.7 0 0 0 0 2l-1 .81a2 2 0 0 0-.47 2.57l.22.38a2 2 0 0 0 2.45.94l1.2-.4c.53.4 1.11.73 1.73 1l.16 1.26A2 2 0 0 0 11.78 22h.44a2 2 0 0 0 1.99-1.75l.16-1.26c.62-.27 1.2-.6 1.73-1l1.2.4a2 2 0 0 0 2.45-.94l.22-.38a2 2 0 0 0-.47-2.57l-1-.81a7.7 7.7 0 0 0 0-2l1-.81a2 2 0 0 0 .47-2.57l-.22-.38a2 2 0 0 0-2.45-.94l-1.2.4a7.9 7.9 0 0 0-1.73-1l-.16-1.26A2 2 0 0 0 12.22 2Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
-        </a>
+          <svg class="header-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68h.09A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.32 9v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+        </button>
         <button class="button button-ghost header-icon-button edit-mode-trigger" id="edit-mode-button" type="button" title="编辑导航" aria-label="编辑导航" aria-pressed="false">
           <svg class="header-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5"></path><path d="M4 20h4l11-11a2.1 2.1 0 0 0-4-4L4 16v4Z"></path></svg>
         </button>
@@ -100,19 +100,31 @@
           <svg class="header-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"></path></svg>
         </button>
       </header>
-      <nav class="settings-modal-tabs" role="tablist" aria-label="设置分类">
-        <button class="settings-modal-tab" id="settings-tab-security" type="button" role="tab" aria-selected="true" aria-controls="settings-panel-security" data-settings-tab="security">安全与缓存</button>
-        <button class="settings-modal-tab" id="settings-tab-site" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-site" data-settings-tab="site" tabindex="-1">站点</button>
-        <button class="settings-modal-tab" id="settings-tab-devices" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-devices" data-settings-tab="devices" tabindex="-1">登录设备</button>
-      </nav>
-      <div class="settings-modal-content" id="settings-modal-content" aria-busy="false">
-        <div class="settings-modal-loading" id="settings-modal-loading" role="status" hidden>
-          <span class="settings-modal-spinner" aria-hidden="true"></span>
-          <span>正在加载设置</span>
+      <div class="settings-modal-body">
+        <nav class="settings-modal-tabs" role="tablist" aria-label="设置分类" aria-orientation="horizontal">
+          <button class="settings-modal-tab" id="settings-tab-security" type="button" role="tab" aria-selected="true" aria-controls="settings-panel-security" data-settings-tab="security">
+            安全
+          </button>
+          <button class="settings-modal-tab" id="settings-tab-cache" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-cache" data-settings-tab="cache" tabindex="-1">
+            缓存
+          </button>
+          <button class="settings-modal-tab" id="settings-tab-site" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-site" data-settings-tab="site" tabindex="-1">
+            站点
+          </button>
+          <button class="settings-modal-tab" id="settings-tab-devices" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-devices" data-settings-tab="devices" tabindex="-1">
+            登录设备
+          </button>
+        </nav>
+        <div class="settings-modal-content" id="settings-modal-content" aria-busy="false">
+          <div class="settings-modal-loading" id="settings-modal-loading" role="status" hidden>
+            <span class="settings-modal-spinner" aria-hidden="true"></span>
+            <span>正在加载设置</span>
+          </div>
+          <section class="settings-modal-view" id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" data-settings-view="security"></section>
+          <section class="settings-modal-view" id="settings-panel-cache" role="tabpanel" aria-labelledby="settings-tab-cache" data-settings-view="cache" hidden></section>
+          <section class="settings-modal-view" id="settings-panel-site" role="tabpanel" aria-labelledby="settings-tab-site" data-settings-view="site" hidden></section>
+          <section class="settings-modal-view" id="settings-panel-devices" role="tabpanel" aria-labelledby="settings-tab-devices" data-settings-view="devices" hidden></section>
         </div>
-        <section class="settings-modal-view" id="settings-panel-security" role="tabpanel" aria-labelledby="settings-tab-security" data-settings-view="security"></section>
-        <section class="settings-modal-view" id="settings-panel-site" role="tabpanel" aria-labelledby="settings-tab-site" data-settings-view="site" hidden></section>
-        <section class="settings-modal-view" id="settings-panel-devices" role="tabpanel" aria-labelledby="settings-tab-devices" data-settings-view="devices" hidden></section>
       </div>
     </div>
   </section>

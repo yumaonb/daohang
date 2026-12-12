@@ -17,7 +17,7 @@
   const scope = api.scope;
   const encoder = new TextEncoder();
   const listeners = new Set();
-  let persistent = readLocal(PREFERENCE) === "true";
+  let persistent = readLocal(PREFERENCE) !== "false";
   let memory = null;
   let epoch = 0;
   let pending = null;
@@ -600,12 +600,13 @@
     if (event.key === CONTROL && event.newValue) {
       try { receive(JSON.parse(event.newValue)).catch(() => {}); } catch { /* Ignore corrupt metadata. */ }
     }
-    if (event.key === PREFERENCE && event.newValue !== "true" && persistent) {
-      // Also handle a preference-only change from an older tab or browser settings.
+    if (event.key === PREFERENCE && persistent !== (event.newValue !== "false")) {
+      // A missing preference uses the default-on setting.
       (async () => {
         const latest = readControl();
         if (latest && latest.id !== lastMessage) await receive(latest);
-        if (persistent && ownsScope() && readLocal(PREFERENCE) !== "true") await setPersistence(false);
+        const enabled = readLocal(PREFERENCE) !== "false";
+        if (persistent !== enabled && ownsScope()) await setPersistence(enabled);
       })().catch((error) => { if (error.code !== "INVALIDATED") emit({ type: "error", reason: "storage", error }); });
     }
   });

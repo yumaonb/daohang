@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>安全设置 · __SITE_TITLE__</title>
-  <link rel="stylesheet" href="/assets/settings.css?v=20261212-2">
+  <link rel="stylesheet" href="/assets/settings.css?v=20261212-3">
   <link rel="stylesheet" href="/assets/toast.css?v=20261212-1">
   <script src="/assets/api.js" defer></script>
   <script src="/assets/navigation-cache.js" defer></script>
@@ -43,6 +43,9 @@
 
   <main class="settings-main">
     <section class="settings-panel">
+      <header class="settings-section-heading">
+        <h1>登录安全</h1>
+      </header>
       <form class="settings-form is-loading" id="config-form" aria-busy="true">
         <label class="field" for="session-timeout">
           <span class="field-label">登录超时（天）</span>
@@ -50,16 +53,16 @@
             <input id="session-timeout" name="session_timeout_days" type="number" min="1" max="400" step="1" inputmode="numeric" required disabled>
             <span class="skeleton skeleton-field" aria-hidden="true"></span>
           </span>
-          <small>合法范围为 1 至 400 天，Cookie 与服务端会话使用同一上限。</small>
+          <small>1 至 400 天</small>
         </label>
         <div class="field field-switch">
           <span class="field-label">开启访问密码</span>
           <label class="switch">
-            <input id="password-enabled" name="password_enabled" type="checkbox" disabled>
+            <input id="password-enabled" name="password_enabled" type="checkbox" aria-label="开启访问密码" disabled>
             <span class="switch-track"></span>
             <span class="skeleton skeleton-switch" aria-hidden="true"></span>
           </label>
-          <small>关闭后无需密码即可进入导航页；重新开启后，访问页面需要重新输入密码。</small>
+          <small>关闭后，访问导航无需密码。</small>
         </div>
         <div class="form-actions">
           <button class="button button-primary" id="save-config-button" type="submit" disabled>保存设置</button>
@@ -68,14 +71,16 @@
       <p class="status" id="config-status" role="status"></p>
     </section>
     <section class="settings-panel cache-settings" aria-labelledby="cache-settings-title">
-      <h1 id="cache-settings-title">本机导航缓存</h1>
+      <header class="settings-section-heading">
+        <h1 id="cache-settings-title">本机导航缓存</h1>
+      </header>
       <div class="field field-switch">
         <span class="field-label">在此设备保留导航数据</span>
         <label class="switch">
-          <input id="navigation-cache-enabled" type="checkbox" aria-describedby="navigation-cache-help">
+          <input id="navigation-cache-enabled" type="checkbox" aria-label="在此设备保留导航数据" aria-describedby="navigation-cache-help" checked>
           <span class="switch-track"></span>
         </label>
-        <small id="navigation-cache-help">关闭时仅在页面内存中使用导航数据。开启后，此浏览器会保存一份可更新的本地副本。</small>
+        <small id="navigation-cache-help">关闭后不保留本地副本；再次访问时从服务器加载。</small>
       </div>
       <div class="cache-actions">
         <button class="button button-secondary" id="clear-navigation-cache" type="button">清除本机缓存</button>

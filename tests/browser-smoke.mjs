@@ -93,7 +93,9 @@ export async function runSmoke(preview, playwright, executablePath) {
     await page.locator(".bookmark-name").first().waitFor();
     assert.equal(await page.title(), "Local Navigation");
     await page.goto(preview.url + "/settings");
-    await page.locator(".switch").filter({ has: page.locator("#navigation-cache-enabled") }).click();
+    if (!await page.locator("#navigation-cache-enabled").isChecked()) {
+      await page.locator(".switch").filter({ has: page.locator("#navigation-cache-enabled") }).click();
+    }
     await page.waitForFunction(() => window.NavData.isPersistent());
     await page.goto(preview.url);
     await page.locator(".bookmark-name").first().waitFor();

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>站点设置 · __SITE_TITLE__</title>
-  <link rel="stylesheet" href="/assets/settings.css?v=20261212-2">
+  <link rel="stylesheet" href="/assets/settings.css?v=20261212-3">
   <link rel="stylesheet" href="/assets/toast.css?v=20261212-1">
   <script src="/assets/api.js" defer></script>
   <script src="/assets/navigation-cache.js" defer></script>
@@ -43,6 +43,9 @@
 
   <main class="settings-main">
     <section class="settings-panel">
+      <header class="settings-section-heading">
+        <h1>站点信息</h1>
+      </header>
       <form class="settings-form is-loading" id="site-form" aria-busy="true">
         <label class="field" for="site-title">
           <span class="field-label">站点标题</span>
@@ -50,7 +53,7 @@
             <input id="site-title" name="site_title" type="text" maxlength="30" autocomplete="off" required disabled>
             <span class="skeleton skeleton-field" aria-hidden="true"></span>
           </span>
-          <small>1–30 个字符，保存后立即更新页面标题。</small>
+          <small>最多 30 个字符</small>
         </label>
         <div class="form-actions">
           <button class="button button-primary" id="save-site-button" type="submit" disabled>保存设置</button>
