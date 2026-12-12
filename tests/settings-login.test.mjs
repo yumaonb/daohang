@@ -17,7 +17,7 @@ function node(textContent = "") {
   };
 }
 
-function setup(script, { ids = [], requestJSON, fetch, cacheState = {} } = {}) {
+function setup(script, { ids = [], requestJSON, fetch, cacheState = {}, session = new Map() } = {}) {
   const elements = Object.fromEntries(ids.map((id) => [id, node()]));
   const brands = [node(), node()];
   const page = node("站点设置");
@@ -43,11 +43,16 @@ function setup(script, { ids = [], requestJSON, fetch, cacheState = {} } = {}) {
       fetch: async (...args) => fetch(...args)
     }, NavData: data,
     AppToast: { busy: () => () => {}, show: (message, kind) => toasts.push({ message, kind }) },
+    sessionStorage: {
+      getItem: (key) => session.get(key) ?? null,
+      removeItem: (key) => session.delete(key),
+      setItem: (key, value) => session.set(key, String(value))
+    },
     location: { replace: (url) => redirects.push(url) },
     addEventListener: (name, handler) => { events[name] = handler; }
   };
   vm.runInNewContext(sources[script], { window, document, TextEncoder, setTimeout });
-  return { elements, brands, document, state, data, requests, redirects, events, toasts,
+  return { elements, brands, document, state, data, requests, redirects, events, toasts, session,
     emit(event) { subscribers.forEach((listener) => listener(event)); }
   };
 }
@@ -62,6 +67,20 @@ test("login page does not request public metadata before login", async () => {
   await settle();
   assert.equal(app.requests.length, 0);
   assert.deepEqual(app.redirects, []);
+});
+
+test("login page shows a one-time toast after an unauthenticated redirect", async () => {
+  const session = new Map([["navigation-auth-redirect-notice", "1"]]);
+  const app = setup("login", {
+    ids: ["login-form", "password", "login-button", "status"],
+    session
+  });
+  assert.deepEqual(app.toasts, [{
+    message: "检测到未登录，已跳转至登录页面。",
+    kind: "info"
+  }]);
+  assert.equal(session.has("navigation-auth-redirect-notice"), false);
+  assert.equal(app.elements.status.textContent, "");
 });
 
 test("login posts immediately without waiting for metadata and redirects on success", async () => {

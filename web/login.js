@@ -11,6 +11,14 @@
   const maxDifficulty = 32;
   let pendingChallenge = null;
   let busy = false;
+  try {
+    if (window.sessionStorage?.getItem("navigation-auth-redirect-notice") === "1") {
+      window.sessionStorage.removeItem("navigation-auth-redirect-notice");
+      window.AppToast?.show("检测到未登录，已跳转至登录页面。", "info");
+    }
+  } catch {
+    // Ignore storage access failures on the login page.
+  }
   if (passwordToggle) {
     passwordToggle.addEventListener("pointerdown", (event) => {
       if (event.isPrimary) event.preventDefault();

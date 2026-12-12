@@ -131,6 +131,7 @@ function setup({ persistent, fetch, apiBase = "https://api.example.test", shared
   }
   if (seed) db.records.set("navigation/current", structuredClone(seed));
   const listeners = new Map();
+  const session = new Map();
   const location = { origin: "https://front.example.test", assigns: [], assign(path) { this.assigns.push(path); } };
   if (shared.clock === undefined) shared.clock = Date.now();
   let clock = shared.clock;
@@ -185,6 +186,11 @@ function setup({ persistent, fetch, apiBase = "https://api.example.test", shared
         }
       }
     },
+    sessionStorage: {
+      getItem(key) { return session.get(key) ?? null; },
+      setItem(key, value) { session.set(key, String(value)); },
+      removeItem(key) { session.delete(key); }
+    },
     navigator: {},
     crypto: { randomUUID: () => "uuid-" + (shared.sequence = (shared.sequence || 0) + 1) },
     addEventListener(type, fn) { listeners.set(type, [...(listeners.get(type) || []), fn]); },
@@ -199,7 +205,7 @@ function setup({ persistent, fetch, apiBase = "https://api.example.test", shared
   const root = path.resolve(__dirname, "..");
   vm.runInContext(fs.readFileSync(path.join(root, "web/api.js"), "utf8"), context);
   vm.runInContext(fs.readFileSync(path.join(root, "web/navigation-cache.js"), "utf8"), context);
-  return { window, db, local, shared, advance(ms) { clock += ms; shared.clock = clock; } };
+  return { window, db, local, session, shared, advance(ms) { clock += ms; shared.clock = clock; } };
 }
 
 const navigation = (name) => ({ categories: [{ name: "Links", bookmarks: [{ name, url: "https://example.com" }] }] });
@@ -468,6 +474,7 @@ test("API errors preserve status and payload; non-login 401 clears and redirects
   const app = setup({ fetch: async () => new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 }) });
   await assert.rejects(app.window.NavAPI.requestJSON("/api/data"), (error) => error.status === 401 && error.payload.error === "unauthorized");
   assert.deepEqual(app.window.location.assigns, ["/login"]);
+  assert.equal(app.session.get("navigation-auth-redirect-notice"), "1");
 });
 
 test("logout clears the cached snapshot before revoking the server session", async () => {

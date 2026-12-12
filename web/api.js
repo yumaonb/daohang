@@ -33,6 +33,11 @@
     });
     if (response.status === 401 && url.pathname !== new URL(base + "/api/login").pathname) {
       if (!unauthorized) {
+        try {
+          window.sessionStorage?.setItem("navigation-auth-redirect-notice", "1");
+        } catch {
+          // Storage may be unavailable; the redirect must still complete.
+        }
         unauthorized = (async () => {
           try {
             if (typeof api.onUnauthorized === "function") await api.onUnauthorized();
