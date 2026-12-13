@@ -442,8 +442,9 @@ func configureImage(config *map[string]any) {
 	}
 	history, _ := c["history"].([]any)
 	history = append(history, map[string]any{
-		"created":    time.Now().UTC().Format(time.RFC3339Nano),
-		"created_by": "Dockerfile: configure ARMv7 runtime image",
+		"created":     time.Now().UTC().Format(time.RFC3339Nano),
+		"created_by":  "Dockerfile: configure ARMv7 runtime image",
+		"empty_layer": true,
 	})
 	c["history"] = history
 }
@@ -468,6 +469,34 @@ func toStrings(value any) []string {
 		}
 	}
 	return out
+}
+
+func validateHistory(value any, layerCount int) error {
+	if value == nil {
+		return nil
+	}
+	history, ok := value.([]any)
+	if !ok {
+		return errors.New("image config history is not an array")
+	}
+	if len(history) == 0 {
+		return nil
+	}
+	nonEmptyLayers := 0
+	for i, item := range history {
+		entry, ok := item.(map[string]any)
+		if !ok {
+			return fmt.Errorf("image config history entry %d is not an object", i)
+		}
+		if emptyLayer, ok := entry["empty_layer"].(bool); ok && emptyLayer {
+			continue
+		}
+		nonEmptyLayers++
+	}
+	if nonEmptyLayers != layerCount {
+		return fmt.Errorf("image config has %d non-empty history entries for %d layers", nonEmptyLayers, layerCount)
+	}
+	return nil
 }
 
 func hasString(value any, wanted string) bool {
@@ -554,6 +583,9 @@ func verifyArchive(data []byte) error {
 	diffIDs := toStrings(rootfs["diff_ids"])
 	if len(layers) == 0 || len(layers) != len(diffIDs) {
 		return fmt.Errorf("manifest has %d layers but config has %d diff IDs", len(layers), len(diffIDs))
+	}
+	if err := validateHistory(config["history"], len(layers)); err != nil {
+		return err
 	}
 	foundApp := false
 	for _, layerName := range layers {

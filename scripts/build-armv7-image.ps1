@@ -27,6 +27,27 @@ function Invoke-CheckedCommand {
     }
 }
 
+function Invoke-CheckedCommandWithRetry {
+    param(
+        [Parameter(Mandatory = $true)][string]$Executable,
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [int]$Attempts = 3
+    )
+    for ($Attempt = 1; $Attempt -le $Attempts; $Attempt++) {
+        try {
+            Invoke-CheckedCommand $Executable $Arguments
+            return
+        } catch {
+            if ($Attempt -eq $Attempts) {
+                throw
+            }
+            $DelaySeconds = $Attempt * 2
+            Write-Warning "Command failed on attempt $Attempt/$Attempts; retrying in $DelaySeconds seconds: $Executable"
+            Start-Sleep -Seconds $DelaySeconds
+        }
+    }
+}
+
 function Remove-OwnedBuildDirectory {
     param([string]$Directory)
     if ([string]::IsNullOrWhiteSpace($Directory) -or [string]::IsNullOrWhiteSpace($env:TEMP)) {
@@ -118,7 +139,7 @@ try {
     if (-not (Test-Path -LiteralPath $Crane)) {
         throw 'crane.exe was not present in the downloaded release archive.'
     }
-    Invoke-CheckedCommand $Crane @('--version')
+    Invoke-CheckedCommand $Crane @('version')
 
     Push-Location $RepoRoot
     try {
@@ -151,9 +172,9 @@ try {
             $SavedGoEnvironment.Clear()
         }
 
-        Invoke-CheckedCommand $Crane @('--platform', $Platform, 'export', $BaseImage, $Rootfs)
+        Invoke-CheckedCommandWithRetry $Crane @('--platform', $Platform, 'export', $BaseImage, $Rootfs)
         Invoke-CheckedCommand $Tool @('layer', '-binary', $Binary, '-rootfs', $Rootfs, '-zoneinfo', $Zoneinfo, '-output', $Layer)
-        Invoke-CheckedCommand $Crane @('--platform', $Platform, 'append', '--base', $BaseImage, '--new_layer', $Layer, '--new_tag', 'daohang:armv7', '--output', $ImageTar)
+        Invoke-CheckedCommandWithRetry $Crane @('--platform', $Platform, 'append', '--base', $BaseImage, '--new_layer', $Layer, '--new_tag', 'daohang:armv7', '--output', $ImageTar)
 
         $StagingPath = Join-Path $OutputDirectory ('.' + [IO.Path]::GetFileName($OutputPath) + '.' + $Guid + '.tmp')
         Invoke-CheckedCommand $Tool @('finalize', '-input', $ImageTar, '-output', $StagingPath)
