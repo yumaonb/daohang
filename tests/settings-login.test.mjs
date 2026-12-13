@@ -40,6 +40,8 @@ function setup(script, { ids = [], requestJSON, fetch, cacheState = {}, session 
   const window = {
     NavAPI: {
       requestJSON: async (url, options) => { requests.push({ url, options }); return requestJSON?.(url, options); },
+      site: async () => { requests.push({ url: "/api/site" }); return requestJSON?.("/api/site"); },
+      updateSiteCache: () => {},
       fetch: async (...args) => fetch(...args)
     }, NavData: data,
     AppToast: { busy: () => () => {}, show: (message, kind) => toasts.push({ message, kind }) },

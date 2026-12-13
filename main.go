@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"compress/gzip"
 	"crypto/rand"
 	"crypto/sha256"
@@ -169,6 +170,7 @@ type store struct {
 	navMu   sync.RWMutex
 	nav     Navigation
 	navJSON []byte
+	navGzip []byte
 	navETag string
 	cfgMu   sync.RWMutex
 	cfg     Config
@@ -176,9 +178,10 @@ type store struct {
 }
 
 type navigationSnapshot struct {
-	data Navigation
-	body []byte
-	etag string
+	data     Navigation
+	body     []byte
+	gzipBody []byte
+	etag     string
 }
 
 var errNavigationConflict = errors.New("navigation version conflict")
@@ -370,14 +373,23 @@ func makeNavigationSnapshot(nav Navigation) navigationSnapshot {
 	body, _ := json.Marshal(nav)
 	body = append(body, '\n')
 	digest := sha256.Sum256(body)
-	return navigationSnapshot{data: nav, body: body, etag: `"` + hex.EncodeToString(digest[:]) + `"`}
+	// Compress only when the snapshot changes, not on each ARM request.
+	var compressed bytes.Buffer
+	writer := gzip.NewWriter(&compressed)
+	_, _ = writer.Write(body)
+	_ = writer.Close()
+	var gzipBody []byte
+	if compressed.Len() < len(body) {
+		gzipBody = compressed.Bytes()
+	}
+	return navigationSnapshot{data: nav, body: body, gzipBody: gzipBody, etag: `"` + hex.EncodeToString(digest[:]) + `"`}
 }
 
 // publishNavigation is called on load or after the canonical disk commit.
 func (s *store) publishNavigation(nav Navigation) navigationSnapshot {
 	snapshot := makeNavigationSnapshot(nav)
 	s.navMu.Lock()
-	s.nav, s.navJSON, s.navETag = nav, snapshot.body, snapshot.etag
+	s.nav, s.navJSON, s.navGzip, s.navETag = nav, snapshot.body, snapshot.gzipBody, snapshot.etag
 	s.navMu.Unlock()
 	return snapshot
 }
@@ -386,7 +398,7 @@ func (s *store) navigationSnapshot() navigationSnapshot {
 	s.navMu.RLock()
 	if s.navJSON != nil {
 		defer s.navMu.RUnlock()
-		return navigationSnapshot{data: s.nav, body: s.navJSON, etag: s.navETag}
+		return navigationSnapshot{data: s.nav, body: s.navJSON, gzipBody: s.navGzip, etag: s.navETag}
 	}
 	s.navMu.RUnlock()
 	// Support stores constructed directly in tests; normal startup initializes on load.
@@ -394,9 +406,9 @@ func (s *store) navigationSnapshot() navigationSnapshot {
 	defer s.navMu.Unlock()
 	if s.navJSON == nil {
 		snapshot := makeNavigationSnapshot(cloneNavigation(s.nav))
-		s.nav, s.navJSON, s.navETag = snapshot.data, snapshot.body, snapshot.etag
+		s.nav, s.navJSON, s.navGzip, s.navETag = snapshot.data, snapshot.body, snapshot.gzipBody, snapshot.etag
 	}
-	return navigationSnapshot{data: s.nav, body: s.navJSON, etag: s.navETag}
+	return navigationSnapshot{data: s.nav, body: s.navJSON, gzipBody: s.navGzip, etag: s.navETag}
 }
 
 func (s *store) config() Config {
@@ -1299,7 +1311,15 @@ func (s *server) handleData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	snapshot := s.store.navigationSnapshot()
-	w.Header().Set("ETag", snapshot.etag)
+	w.Header().Add("Vary", "Accept-Encoding")
+	useGzip := len(snapshot.gzipBody) > 0 && acceptsGzip(r.Header.Get("Accept-Encoding"))
+	etag := snapshot.etag
+	if useGzip {
+		// Encoded bytes differ; the weak validator identifies equivalent JSON.
+		// Writes always use the canonical strong X-Navigation-Version.
+		etag = "W/" + etag
+	}
+	w.Header().Set("ETag", etag)
 	w.Header().Set("X-Navigation-Version", snapshot.etag)
 	w.Header().Set("Cache-Control", "private, no-store")
 	if entityTagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), snapshot.etag, true) {
@@ -1307,6 +1327,12 @@ func (s *server) handleData(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	if useGzip {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Set("Content-Length", strconv.Itoa(len(snapshot.gzipBody)))
+		_, _ = w.Write(snapshot.gzipBody)
+		return
+	}
 	_, _ = w.Write(snapshot.body)
 }
 
@@ -2106,9 +2132,11 @@ func acceptsGzip(header string) bool {
 
 func (s *server) gzipMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Vary", "Accept-Encoding")
-		// Keep the navigation validator tied to one byte representation, and never
-		// create a gzip stream for bodyless preflight responses.
+		if r.URL.Path != "/api/data" {
+			w.Header().Add("Vary", "Accept-Encoding")
+		}
+		// Navigation serves its precompressed snapshot with its own validators.
+		// Never create a gzip stream for bodyless preflight responses.
 		if r.URL.Path == "/api/data" || r.URL.Path == "/api/save" || r.Method == http.MethodOptions || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
 			next.ServeHTTP(w, r)
 			return

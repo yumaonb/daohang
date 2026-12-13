@@ -42,15 +42,17 @@
     document.title = page ? page + " · " + title : title;
   }
 
+  function handleSiteMetadata(site, revision = titleRevision) {
+    if (revision === titleRevision) applySiteMetadata(site);
+  }
+
   async function loadSiteMetadata() {
     const revision = titleRevision;
+    window.NavAPI.subscribeSite?.((site) => handleSiteMetadata(site));
     try {
-      const site = await window.NavAPI.requestJSON("/api/site", {
-        headers: { Accept: "application/json" }
-      });
-      if (revision === titleRevision) applySiteMetadata(site);
+      handleSiteMetadata(await window.NavAPI.site(), revision);
     } catch {
-      // Keep the safe static title when public metadata is unavailable.
+      // The API cache layer owns the deduplicated failure toast.
     }
   }
 
@@ -274,7 +276,7 @@
 
       const stopBusy = window.AppToast.busy(saveButton, "保存中");
       try {
-        await requestJSON("/api/config", {
+        const config = await requestJSON("/api/config", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -285,6 +287,7 @@
             password_enabled: enabledInput.checked
           })
         });
+        window.NavAPI.updateSiteCache?.({ siteTitle: config.site_title, passwordEnabled: config.password_enabled });
         setStatus(status, "配置已保存并立即生效", "success");
       } catch (error) {
         if (error.message !== "unauthorized") {
@@ -351,6 +354,7 @@
         titleInput.value = config.site_title;
         titleRevision += 1;
         applySiteMetadata({ siteTitle: config.site_title });
+        window.NavAPI.updateSiteCache?.({ siteTitle: config.site_title, passwordEnabled: config.password_enabled });
         setStatus(status, "设置已保存并立即生效", "success");
       } catch (error) {
         if (error.message !== "unauthorized") {

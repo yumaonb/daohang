@@ -924,7 +924,7 @@
   window.addEventListener("online", () => {
     if (!state.cleared && !state.editing) load();
   });
-  window.NavAPI.site().then((site) => {
+  function applySiteMetadata(site) {
     const title = typeof site?.siteTitle === "string" ? site.siteTitle.trim() : "";
     if (title) {
       document.title = title;
@@ -933,7 +933,10 @@
       heading.removeAttribute("aria-busy");
     }
     if (typeof site?.passwordEnabled === "boolean") elements.logout.hidden = !site.passwordEnabled;
-  }).catch(() => {});
+  }
+
+  window.NavAPI.subscribeSite?.(applySiteMetadata);
+  window.NavAPI.site().then(applySiteMetadata).catch(() => {});
 
   restoreSearchEngine();
   initSettingsModal();
