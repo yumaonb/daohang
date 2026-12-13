@@ -44,6 +44,13 @@
 
   let draft = null;
   let busy = false;
+  let baselineCategories = [];
+  let baselineCategoryBookmarks = new Map();
+  let baselineFields = new WeakMap();
+  let dirtyFields = new WeakMap();
+  let dirtyFieldCount = 0;
+  let structureDirty = false;
+  let buildGeneration = 0;
   let drag = null;
   let editorToolbar = null;
   let toolbarStatus = null;
@@ -74,7 +81,53 @@
   }
 
   function dirty() {
-    return app.navigationKey(draft) !== app.navigationKey(app.getSaved());
+    return structureDirty || dirtyFieldCount > 0;
+  }
+
+  function resetDirtyTracking() {
+    baselineCategories = [];
+    baselineCategoryBookmarks = new Map();
+    baselineFields = new WeakMap();
+    dirtyFields = new WeakMap();
+    dirtyFieldCount = 0;
+    structureDirty = false;
+  }
+
+  function captureDirtyBaseline() {
+    resetDirtyTracking();
+    baselineCategories = draft.categories.slice();
+    for (const category of baselineCategories) {
+      baselineCategoryBookmarks.set(category, category.bookmarks.slice());
+      baselineFields.set(category, { name: category.name });
+      for (const bookmark of category.bookmarks) {
+        baselineFields.set(bookmark, { name: bookmark.name, url: bookmark.url, description: bookmark.description || "" });
+      }
+    }
+  }
+
+  function updateFieldDirty(record, field, value) {
+    const baseline = baselineFields.get(record);
+    if (!baseline || !Object.prototype.hasOwnProperty.call(baseline, field)) return;
+    let fields = dirtyFields.get(record);
+    if (!fields) { fields = new Set(); dirtyFields.set(record, fields); }
+    const changed = !Object.is(value, baseline[field]);
+    const wasChanged = fields.has(field);
+    if (changed && !wasChanged) { fields.add(field); dirtyFieldCount += 1; }
+    else if (!changed && wasChanged) { fields.delete(field); dirtyFieldCount -= 1; }
+  }
+
+  function refreshStructureDirty() {
+    if (draft.categories.length !== baselineCategories.length) { structureDirty = true; return; }
+    for (let index = 0; index < baselineCategories.length; index += 1) {
+      const category = draft.categories[index];
+      if (category !== baselineCategories[index]) { structureDirty = true; return; }
+      const baselineBookmarks = baselineCategoryBookmarks.get(category);
+      if (!baselineBookmarks || category.bookmarks.length !== baselineBookmarks.length) { structureDirty = true; return; }
+      for (let bookmarkIndex = 0; bookmarkIndex < baselineBookmarks.length; bookmarkIndex += 1) {
+        if (category.bookmarks[bookmarkIndex] !== baselineBookmarks[bookmarkIndex]) { structureDirty = true; return; }
+      }
+    }
+    structureDirty = false;
   }
 
   function resetNodeMaps() {
@@ -162,7 +215,7 @@
     editorToolbar.classList.toggle("has-unsaved-changes", changed);
     saveButton.disabled = busy || !changed;
     cancelButton.disabled = busy;
-    app.updateBeforeUnload();
+    app.updateBeforeUnload(changed);
   }
 
   function inlineInput(value, options) {
@@ -270,6 +323,7 @@
     linkDialogInput.addEventListener("input", () => {
       if (!linkDialogBookmark) return;
       linkDialogBookmark.url = linkDialogInput.value;
+      updateFieldDirty(linkDialogBookmark, "url", linkDialogInput.value);
       updateChrome();
     });
     linkDialogForm.addEventListener("submit", (event) => {
@@ -320,6 +374,7 @@
     if (!linkDialog?.open) return;
     if (!commit && linkDialogBookmark) {
       linkDialogBookmark.url = linkDialogOriginalURL;
+      updateFieldDirty(linkDialogBookmark, "url", linkDialogOriginalURL);
       updateChrome();
     }
     linkDialog.close();
@@ -363,6 +418,7 @@
       placeholder: "站点名称",
       onInput: (event) => {
         bookmark.name = event.target.value;
+        updateFieldDirty(bookmark, "name", event.target.value);
         updateChrome();
       }
     });
@@ -373,6 +429,7 @@
       placeholder: "https://example.com",
       onInput: (event) => {
         bookmark.url = event.target.value;
+        updateFieldDirty(bookmark, "url", event.target.value);
         updateChrome();
       }
     });
@@ -383,6 +440,7 @@
       placeholder: "暂无介绍",
       onInput: (event) => {
         bookmark.description = event.target.value;
+        updateFieldDirty(bookmark, "description", event.target.value);
         updateChrome();
       }
     });
@@ -411,6 +469,7 @@
       bookmarkNodes.delete(bookmark);
       nodeBookmarks.delete(card);
       updateCategoryControls(category);
+      refreshStructureDirty();
       updateChrome();
     });
     actions.append(linkButton, deleteButton);
@@ -421,7 +480,7 @@
     return card;
   }
 
-  function createCategoryNode(category) {
+  function createCategoryNode(category, deferBookmarks) {
     const section = element("section", "category");
     const head = element("div", "category-head category-head-edit");
     const categoryName = inlineInput(category.name, {
@@ -430,6 +489,7 @@
       placeholder: "分类名称",
       onInput: (event) => {
         category.name = event.target.value;
+        updateFieldDirty(category, "name", event.target.value);
         updateChrome();
       }
     });
@@ -439,7 +499,7 @@
     const headActions = element("div", "category-head-actions");
     const addBookmark = iconButton("plus", "添加书签", "category-add-bookmark", () => {
       if (category.bookmarks.length >= 200) {
-        app.setStatus("每个分类最多可添加 200 个书签", "error");
+        window.AppToast.show("每个分类最多可添加 200 个书签", "error");
         return;
       }
       const bookmark = { name: "新站点", url: "https://", description: "", icon: "" };
@@ -447,6 +507,7 @@
       const card = createBookmarkNode(category, bookmark);
       list.insertBefore(card, context.empty);
       updateCategoryControls(category);
+      refreshStructureDirty();
       updateChrome();
       focusInput(card.querySelector(".bookmark-name-input"));
     });
@@ -467,6 +528,7 @@
       categoryContexts.delete(category);
       section.remove();
       updateStructureControls();
+      refreshStructureDirty();
       updateChrome();
     });
     headActions.append(addBookmark, deleteCategory);
@@ -474,8 +536,8 @@
     installDirectDrag(head, "category", category, null);
     section.append(head);
 
-    for (const bookmark of category.bookmarks) {
-      list.append(createBookmarkNode(category, bookmark));
+    if (!deferBookmarks) {
+      for (const bookmark of category.bookmarks) list.append(createBookmarkNode(category, bookmark));
     }
     const empty = element("div", "empty compact edit-empty", "此分类还没有书签");
     empty.hidden = category.bookmarks.length > 0;
@@ -491,7 +553,7 @@
 
   function addCategory() {
     if (draft.categories.length >= 100) {
-      app.setStatus("分类数量不能超过 100 个", "error");
+      window.AppToast.show("分类数量不能超过 100 个", "error");
       return;
     }
     const category = { name: "新分类 " + (draft.categories.length + 1), bookmarks: [] };
@@ -499,20 +561,39 @@
     const section = createCategoryNode(category);
     elements.categories.append(section);
     updateStructureControls();
+    refreshStructureDirty();
     updateChrome();
     focusInput(section.querySelector(".category-name-input"));
   }
 
-  function buildEditor() {
+  async function buildEditor() {
+    const generation = ++buildGeneration;
     resetNodeMaps();
     draft = app.getDraft();
+    captureDirtyBaseline();
     editorEmpty = null;
-    elements.categories.replaceChildren();
+    const categoriesFragment = document.createDocumentFragment();
+    for (const category of draft.categories) categoriesFragment.append(createCategoryNode(category, true));
+    elements.categories.replaceChildren(categoriesFragment);
 
     for (const category of draft.categories) {
-      elements.categories.append(createCategoryNode(category));
+      const context = categoryContexts.get(category);
+      let fragment = document.createDocumentFragment();
+      let rendered = 0;
+      for (const bookmark of category.bookmarks) {
+        fragment.append(createBookmarkNode(category, bookmark));
+        rendered += 1;
+        if (rendered >= 64) {
+          context.list.insertBefore(fragment, context.empty);
+          fragment = document.createDocumentFragment();
+          rendered = 0;
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          if (generation !== buildGeneration) return;
+        }
+      }
+      if (rendered) context.list.insertBefore(fragment, context.empty);
     }
-
+    if (generation !== buildGeneration) return;
     updateStructureControls();
     updateChrome();
   }
@@ -931,6 +1012,7 @@
     if (commit) {
       syncDraftFromDom();
       updateStructureControls();
+      refreshStructureDirty();
       updateChrome();
     }
   }
@@ -1006,15 +1088,32 @@
     });
   }
 
-  function enter() {
+  async function enter() {
     const scrollX = window.scrollX;
     const scrollY = window.scrollY;
     app.enterEditing();
+    resetDirtyTracking();
     installControls();
-    busy = false;
-    buildEditor();
-    app.setStatus("");
-    restoreScrollPosition(scrollX, scrollY);
+    busy = true;
+    elements.categories.inert = true;
+    updateStructureControls();
+    updateChrome();
+    try {
+      await buildEditor();
+      busy = false;
+      elements.categories.inert = false;
+      updateStructureControls();
+      updateChrome();
+      app.setStatus("");
+      restoreScrollPosition(scrollX, scrollY);
+    } catch (error) {
+      busy = false;
+      elements.categories.inert = false;
+      buildGeneration += 1;
+      app.exitEditing();
+      removeControls();
+      throw error;
+    }
   }
 
   function cancelEditing() {
@@ -1058,7 +1157,7 @@
     if (busy) return;
     const validationError = validateDraft();
     if (validationError) {
-      app.setStatus("保存失败：" + validationError, "error");
+      window.AppToast.show("保存失败：" + validationError, "error");
       return;
     }
 
@@ -1076,7 +1175,7 @@
       const restoreScroll = () => restoreScrollPosition(scrollX, scrollY);
       app.exitEditing(confirmed, { onComplete: restoreScroll });
       removeControls();
-      app.setStatus("导航设置已保存", "success");
+      window.AppToast.show("导航设置已保存", "success");
       restoreScroll();
     } catch (error) {
       busy = false;
@@ -1084,11 +1183,11 @@
       updateChrome();
       updateStructureControls();
       if (error.status === 412 || error.code === "RELOAD_REQUIRED") {
-        app.setStatus("服务器导航已有更新，未覆盖你的草稿。请先记录更改，退出编辑后刷新再编辑。", "error");
+        window.AppToast.show("服务器导航已有更新，未覆盖你的草稿。请先记录更改，退出编辑后刷新再编辑。", "error");
         return;
       }
       if (error.message !== "unauthorized") {
-        app.setStatus("保存失败：" + error.message, "error");
+        window.AppToast.show("保存失败：" + error.message, "error");
       }
     }
   }
@@ -1098,6 +1197,10 @@
     reset() {
       busy = false;
       draft = { categories: [] };
+      buildGeneration += 1;
+      resetDirtyTracking();
+      elements.categories.inert = false;
+      window.onbeforeunload = null;
       removeControls();
     }
   };

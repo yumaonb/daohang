@@ -5,7 +5,7 @@ import path from "node:path";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WEB_FILES = [
-  "index.html", "login.html", "settings.html", "settings-site.html", "settings-devices.html",
+  "index.html", "login.html", "settings.html", "settings-site.html", "settings-devices.html", "settings-login-logs.html",
   "app.css", "login.css", "settings.css", "toast.css", "edit.css",
   "index.js", "login.js", "settings.js", "edit.js", "toast.js",
   "api.js", "navigation-cache.js"
@@ -15,7 +15,8 @@ const ROUTES = new Map([
   ["/login", "login.html"],
   ["/settings", "settings.html"],
   ["/settings/site", "settings-site.html"],
-  ["/settings/devices", "settings-devices.html"]
+  ["/settings/devices", "settings-devices.html"],
+  ["/settings/login-logs", "settings-login-logs.html"]
 ]);
 const DEFAULT_TITLE = "自托管导航页";
 
@@ -72,7 +73,7 @@ async function buildFrontend({ root = ROOT, outputDir = path.join(root, "dist", 
     if (!available.has(name)) continue;
     source.set(name, await readFile(path.join(webRoot, name)));
   }
-  for (const required of ["index.html", "login.html", "settings.html", "settings-site.html", "settings-devices.html"]) {
+  for (const required of ["index.html", "login.html", "settings.html", "settings-site.html", "settings-devices.html", "settings-login-logs.html"]) {
     if (!source.has(required)) throw new Error(`Required page is missing: web/${required}`);
   }
 

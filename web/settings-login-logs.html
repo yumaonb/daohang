@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>登录日志 · __SITE_TITLE__</title>
+  <link rel="stylesheet" href="/assets/settings.css?v=20261213-3">
+  <link rel="stylesheet" href="/assets/toast.css?v=20261212-1">
+  <script src="/assets/api.js?v=20261213-1" defer></script>
+  <script src="/assets/navigation-cache.js?v=20261213-1" defer></script>
+  <script src="/assets/toast.js?v=20261212-1" defer></script>
+  <script src="/assets/settings.js?v=20261213-3" defer></script>
+</head>
+<body class="settings-page">
+  <button class="settings-backdrop" id="settings-backdrop" type="button" aria-label="关闭设置导航" tabindex="-1"></button>
+  <aside class="settings-sidebar" id="settings-sidebar" aria-label="设置导航">
+    <div class="settings-sidebar-inner">
+      <div class="settings-sidebar-head"><a class="brand" href="/"><strong>__SITE_TITLE__</strong></a></div>
+      <nav class="settings-nav" aria-label="设置分类">
+        <a class="settings-nav-item" href="/settings">安全设置</a>
+        <a class="settings-nav-item" href="/settings/site">站点设置</a>
+        <a class="settings-nav-item" href="/settings/devices">登录设备</a>
+        <a class="settings-nav-item" href="/settings/login-logs" aria-current="page">登录日志</a>
+      </nav>
+      <div class="settings-sidebar-footer"><a class="sidebar-back" href="/">返回导航</a></div>
+    </div>
+  </aside>
+  <header class="settings-topbar">
+    <button class="settings-menu-button" id="settings-menu-button" type="button" aria-controls="settings-sidebar" aria-expanded="true" aria-label="切换设置导航"><span class="menu-icon" aria-hidden="true"></span></button>
+    <a class="topbar-brand" href="/"><strong>__SITE_TITLE__</strong></a>
+    <strong class="topbar-page">登录日志</strong>
+  </header>
+  <main class="settings-main">
+    <section class="settings-panel">
+      <header class="settings-section-heading settings-section-heading-actions">
+        <div><h1>登录日志</h1><p>查看最近的登录成功与失败记录。</p></div>
+        <button class="button button-secondary button-small" id="refresh-login-logs-button" type="button">刷新</button>
+      </header>
+      <div class="table-scroll">
+        <table class="session-table login-log-table">
+          <thead><tr><th scope="col">时间</th><th scope="col">IP 地址</th><th scope="col">浏览器 / User-Agent</th><th scope="col">结果</th><th scope="col">原因</th></tr></thead>
+          <tbody id="login-logs-body" aria-busy="true">
+            <tr class="session-skeleton-row" aria-hidden="true"><td><span class="skeleton skeleton-table-line is-time"></span></td><td><span class="skeleton skeleton-table-line is-ip"></span></td><td><span class="skeleton skeleton-table-line is-device"></span></td><td><span class="skeleton skeleton-table-line is-result"></span></td><td><span class="skeleton skeleton-table-line is-reason"></span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="status" id="login-logs-status" role="status"></p>
+    </section>
+  </main>
+</body>
+</html>

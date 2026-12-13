@@ -1183,3 +1183,58 @@ body.sidebar-open {
     transition-duration: 0.01ms !important;
   }
 }
+
+.settings-section-heading-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.settings-section-heading-actions > div { min-width: 0; }
+
+.settings-section-heading-actions p {
+  margin: 0.35rem 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.login-log-table { min-width: 980px; }
+.login-log-table th:nth-child(1) { width: 18%; }
+.login-log-table th:nth-child(2) { width: 14%; }
+.login-log-table th:nth-child(3) { width: 30%; }
+.login-log-table th:nth-child(4) { width: 10%; }
+.login-log-table th:nth-child(5) { width: 28%; }
+.login-log-user-agent {
+  max-width: 340px;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  line-height: 1.35;
+}
+.login-result {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.2rem 0.55rem;
+  background: var(--surface-blue);
+  color: var(--muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.login-result.is-success { color: var(--success); }
+.login-result.is-failure { color: var(--danger); }
+.login-log-reason {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.skeleton-table-line.is-result { width: 54px; }
+.skeleton-table-line.is-reason { width: min(180px, 80%); }
+.field-error { color: var(--danger) !important; font-size: 0.76rem; }
+.field-error:empty { display: none; }
+[aria-invalid="true"] { border-color: var(--danger) !important; }
+
+@media (max-width: 600px) {
+  .settings-section-heading-actions { align-items: flex-start; }
+}

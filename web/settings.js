@@ -2,6 +2,9 @@
   "use strict";
 
   const SESSION_DRAWER_MOTION = 220;
+  const LOGIN_LOG_LIMIT_MIN = 1;
+  const LOGIN_LOG_LIMIT_MAX = 1000;
+  const DEFAULT_LOGIN_LOG_LIMIT = 100;
   let titleRevision = 0;
 
   function element(tag, className, text) {
@@ -28,8 +31,26 @@
     if (message) window.AppToast.show(message, kind || "info");
   }
 
+  function setFieldError(input, errorNode, message) {
+    if (errorNode) errorNode.textContent = message || "";
+    if (input) {
+      if (message) input.setAttribute("aria-invalid", "true");
+      else input.removeAttribute("aria-invalid");
+    }
+    if (message && !errorNode) window.AppToast.show(message, "error");
+  }
+
   async function requestJSON(url, options) {
     return window.NavAPI.requestJSON(url, options);
+  }
+
+  function ensureLoginLogsNavigation() {
+    for (const nav of document.querySelectorAll(".settings-nav")) {
+      if (nav.querySelector('a[href="/settings/login-logs"]')) continue;
+      const link = element("a", "settings-nav-item", "登录日志");
+      link.href = "/settings/login-logs";
+      nav.append(link);
+    }
   }
 
   function applySiteMetadata(site) {
@@ -57,10 +78,15 @@
   }
 
   function initNavigationCache() {
+    const root = document.documentElement;
+    const key = "initNavigationCache";
+    root.__appSettingsInit ||= new Set();
+    if (root.__appSettingsInit.has(key)) return;
     const toggle = document.getElementById("navigation-cache-enabled");
     const clearButton = document.getElementById("clear-navigation-cache");
     const status = document.getElementById("navigation-cache-status");
     if (!toggle || !clearButton || !status || !window.NavData) return;
+    root.__appSettingsInit.add(key);
 
     let busy = false;
     let lastWarning = "";
@@ -235,120 +261,135 @@
   }
 
   function initConfig() {
+    const root = document.documentElement;
+    const key = "initConfig";
+    root.__appSettingsInit ||= new Set();
+    if (root.__appSettingsInit.has(key)) return;
     const form = document.getElementById("config-form");
     if (!form) return;
-
     const input = document.getElementById("session-timeout");
     const enabledInput = document.getElementById("password-enabled");
+    const logLimitInput = document.getElementById("login-log-limit");
     const saveButton = document.getElementById("save-config-button");
     const status = document.getElementById("config-status");
+    const timeoutError = document.getElementById("session-timeout-error");
+    const logLimitError = document.getElementById("login-log-limit-error");
+    const controls = [input, enabledInput, logLimitInput, saveButton].filter(Boolean);
     if (!input || !enabledInput || !saveButton) return;
-
-    async function load() {
-      setFormLoading(form, [input, enabledInput, saveButton], true);
-      setStatus(status, "");
-      try {
-        const config = await requestJSON("/api/config", {
-          headers: { Accept: "application/json" }
-        });
-        const timeout = Number(config && config.session_timeout_days);
-        if (Number.isInteger(timeout) && timeout >= 1 && timeout <= 400) {
-          input.value = String(timeout);
-        }
-        enabledInput.checked = Boolean(config && config.password_enabled);
-      } catch (error) {
-        if (error.message !== "unauthorized") {
-          setStatus(status, "加载配置失败，请刷新页面后重试", "error");
-        }
-      } finally {
-        setFormLoading(form, [input, enabledInput, saveButton], false);
-      }
+    root.__appSettingsInit.add(key);
+    if (logLimitInput) {
+      logLimitInput.min = String(LOGIN_LOG_LIMIT_MIN);
+      logLimitInput.max = String(LOGIN_LOG_LIMIT_MAX);
+      if (!logLimitInput.value) logLimitInput.value = String(DEFAULT_LOGIN_LOG_LIMIT);
     }
 
+    function applyLogLimit(config) {
+      if (!logLimitInput) return;
+      const limit = Number(config && config.login_log_limit);
+      logLimitInput.value = String(Number.isInteger(limit) && limit >= LOGIN_LOG_LIMIT_MIN && limit <= LOGIN_LOG_LIMIT_MAX ? limit : DEFAULT_LOGIN_LOG_LIMIT);
+    }
+    async function load() {
+      setFormLoading(form, controls, true);
+      setFieldError(input, timeoutError, "");
+      setFieldError(logLimitInput, logLimitError, "");
+      try {
+        const config = await requestJSON("/api/config", { headers: { Accept: "application/json" } });
+        const timeout = Number(config && config.session_timeout_days);
+        if (Number.isInteger(timeout) && timeout >= 1 && timeout <= 400) input.value = String(timeout);
+        enabledInput.checked = Boolean(config && config.password_enabled);
+        applyLogLimit(config);
+      } catch (error) {
+        if (error.message !== "unauthorized") setStatus(status, "加载配置失败，请刷新页面后重试", "error");
+      } finally {
+        setFormLoading(form, controls, false);
+      }
+    }
     async function save(event) {
       event.preventDefault();
-      const value = Number(input.value);
-      if (!Number.isInteger(value) || value < 1 || value > 400) {
-        setStatus(status, "登录超时必须是 1 至 400 的整数", "error");
+      setFieldError(input, timeoutError, "");
+      setFieldError(logLimitInput, logLimitError, "");
+      const timeout = Number(input.value);
+      if (!Number.isInteger(timeout) || timeout < 1 || timeout > 400) {
+        setFieldError(input, timeoutError, "登录超时必须是 1 至 400 的整数");
         input.focus();
         return;
       }
-
+      let logLimit;
+      if (logLimitInput) {
+        logLimit = Number(logLimitInput.value);
+        if (!Number.isInteger(logLimit) || logLimit < LOGIN_LOG_LIMIT_MIN || logLimit > LOGIN_LOG_LIMIT_MAX) {
+          setFieldError(logLimitInput, logLimitError, `登录日志保留上限必须是 ${LOGIN_LOG_LIMIT_MIN} 至 ${LOGIN_LOG_LIMIT_MAX} 的整数`);
+          logLimitInput.focus();
+          return;
+        }
+      }
       const stopBusy = window.AppToast.busy(saveButton, "保存中");
       try {
+        const payload = { session_timeout_days: timeout, password_enabled: enabledInput.checked };
+        if (logLimitInput) payload.login_log_limit = logLimit;
         const config = await requestJSON("/api/config", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json"
-          },
-          body: JSON.stringify({
-            session_timeout_days: value,
-            password_enabled: enabledInput.checked
-          })
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(payload)
         });
+        applyLogLimit(config);
         window.NavAPI.updateSiteCache?.({ siteTitle: config.site_title, passwordEnabled: config.password_enabled });
         setStatus(status, "配置已保存并立即生效", "success");
       } catch (error) {
-        if (error.message !== "unauthorized") {
-          setStatus(status, "保存失败：" + error.message, "error");
-        }
+        if (error.message !== "unauthorized") setStatus(status, "保存失败：" + error.message, "error");
       } finally {
         stopBusy();
       }
     }
-
     form.addEventListener("submit", save);
-    load();
+    input.addEventListener("input", () => setFieldError(input, timeoutError, ""));
+    logLimitInput?.addEventListener("input", () => setFieldError(logLimitInput, logLimitError, ""));
+    return load();
   }
 
   function initSite() {
+    const root = document.documentElement;
+    const key = "initSite";
+    root.__appSettingsInit ||= new Set();
+    if (root.__appSettingsInit.has(key)) return;
     const form = document.getElementById("site-form");
     if (!form) return;
-
     const titleInput = document.getElementById("site-title");
     const saveButton = document.getElementById("save-site-button");
     const status = document.getElementById("site-status");
+    const titleError = document.getElementById("site-title-error");
     if (!titleInput || !saveButton) return;
-
+    root.__appSettingsInit.add(key);
     async function load() {
       setFormLoading(form, [titleInput, saveButton], true);
-      setStatus(status, "");
+      setFieldError(titleInput, titleError, "");
       try {
-        const config = await requestJSON("/api/config", {
-          headers: { Accept: "application/json" }
-        });
+        const config = await requestJSON("/api/config", { headers: { Accept: "application/json" } });
         if (config && typeof config.site_title === "string" && config.site_title) {
           titleInput.value = config.site_title;
           titleRevision += 1;
           applySiteMetadata({ siteTitle: config.site_title });
         }
       } catch (error) {
-        if (error.message !== "unauthorized") {
-          setStatus(status, "加载配置失败，请刷新页面后重试", "error");
-        }
+        if (error.message !== "unauthorized") setStatus(status, "加载配置失败，请刷新页面后重试", "error");
       } finally {
         setFormLoading(form, [titleInput, saveButton], false);
       }
     }
-
     async function save(event) {
       event.preventDefault();
+      setFieldError(titleInput, titleError, "");
       const title = titleInput.value.trim();
       if (title === "" || Array.from(title).length > 30) {
-        setStatus(status, "站点标题长度必须在 1 至 30 个字符", "error");
+        setFieldError(titleInput, titleError, "站点标题长度必须在 1 至 30 个字符");
         titleInput.focus();
         return;
       }
-
       const stopBusy = window.AppToast.busy(saveButton, "保存中");
       try {
         const config = await requestJSON("/api/config", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Accept: "application/json"
-          },
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({ site_title: title })
         });
         titleInput.value = config.site_title;
@@ -357,19 +398,21 @@
         window.NavAPI.updateSiteCache?.({ siteTitle: config.site_title, passwordEnabled: config.password_enabled });
         setStatus(status, "设置已保存并立即生效", "success");
       } catch (error) {
-        if (error.message !== "unauthorized") {
-          setStatus(status, "保存失败：" + error.message, "error");
-        }
+        if (error.message !== "unauthorized") setStatus(status, "保存失败：" + error.message, "error");
       } finally {
         stopBusy();
       }
     }
-
     form.addEventListener("submit", save);
-    load();
+    titleInput.addEventListener("input", () => setFieldError(titleInput, titleError, ""));
+    return load();
   }
 
   function initSessions() {
+    const root = document.documentElement;
+    const key = "initSessions";
+    root.__appSettingsInit ||= new Set();
+    if (root.__appSettingsInit.has(key)) return;
     const tbody = document.getElementById("sessions-body");
     if (!tbody) return;
 
@@ -385,6 +428,7 @@
     const drawerFooter = document.getElementById("drawer-footer");
     const drawerAction = document.getElementById("drawer-action");
     if (!drawer || !drawerPanel || !drawerTitle || !drawerBody || !drawerFooter || !drawerAction) return;
+    root.__appSettingsInit.add(key);
 
     const state = {
       sessions: [],
@@ -670,14 +714,128 @@
     });
     refreshButton?.addEventListener("click", () => loadSessions(false));
     logoutAllButton?.addEventListener("click", (event) => openLogoutAll(event.currentTarget));
-
-    loadSessions(!state.loaded);
+    return loadSessions(!state.loaded);
   }
 
+  function initLoginLogs() {
+    const root = document.documentElement;
+    const key = "initLoginLogs";
+    root.__appSettingsInit ||= new Set();
+    if (root.__appSettingsInit.has(key)) return;
+    const tbody = document.getElementById("login-logs-body");
+    if (!tbody) return;
+    root.__appSettingsInit.add(key);
+    const refreshButton = document.getElementById("refresh-login-logs-button");
+    const status = document.getElementById("login-logs-status");
+    let loading = false;
+
+    function emptyRow(message) {
+      const row = element("tr");
+      const cell = element("td", "table-empty", message);
+      cell.colSpan = 5;
+      row.append(cell);
+      return row;
+    }
+    function skeletonLine(className) {
+      const line = element("span", "skeleton skeleton-table-line " + className);
+      line.setAttribute("aria-hidden", "true");
+      return line;
+    }
+    function loadingRows() {
+      const fragment = document.createDocumentFragment();
+      for (let index = 0; index < 4; index += 1) {
+        const row = element("tr", "session-skeleton-row login-log-skeleton-row");
+        row.setAttribute("aria-hidden", "true");
+        for (const className of ["is-time", "is-ip", "is-device", "is-result", "is-reason"]) {
+          const cell = element("td");
+          cell.append(skeletonLine(className));
+          row.append(cell);
+        }
+        fragment.append(row);
+      }
+      return fragment;
+    }
+    function normalizeLogs(payload) {
+      return payload && Array.isArray(payload.logs) ? payload.logs : [];
+    }
+    function resultLabel(entry) {
+      if (entry.success === true || entry.result === "success" || entry.status === "success") return "成功";
+      if (entry.success === false || entry.result === "failed" || entry.result === "failure" || entry.status === "failed") return "失败";
+      return "未知";
+    }
+    function render(logs) {
+      tbody.replaceChildren();
+      if (logs.length === 0) { tbody.append(emptyRow("暂无登录日志")); return; }
+      for (const entry of logs) {
+        const row = element("tr", "login-log-row");
+        const result = resultLabel(entry);
+        const time = entry.time || entry.created_at || entry.timestamp || "未知";
+        const ip = entry.ip || "未知";
+        const ua = entry.user_agent || entry.userAgent || "";
+        const reason = entry.reason || entry.message || (result === "成功" ? "登录成功" : "未提供原因");
+        const browserCell = element("td", "device-cell");
+        browserCell.append(element("div", "device-name-line", browserLabel(ua)), element("div", "device-meta login-log-user-agent", ua || "User-Agent 未记录"));
+        const resultCell = element("td");
+        resultCell.append(element("span", `login-result ${result === "成功" ? "is-success" : result === "失败" ? "is-failure" : ""}`, result));
+        row.append(element("td", "time-cell", time), element("td", "mono-cell", ip), browserCell, resultCell, element("td", "login-log-reason", reason));
+        tbody.append(row);
+      }
+    }
+    async function load(showLoading) {
+      if (loading) return;
+      loading = true;
+      tbody.setAttribute("aria-busy", "true");
+      const stopRefresh = refreshButton ? window.AppToast.busy(refreshButton, "刷新中") : () => {};
+      if (showLoading) tbody.replaceChildren(loadingRows());
+      try {
+        const payload = await requestJSON("/api/login-logs", { headers: { Accept: "application/json" } });
+        render(normalizeLogs(payload));
+      } catch (error) {
+        if (error.message !== "unauthorized") {
+          if (showLoading) tbody.replaceChildren();
+          setStatus(status, "加载登录日志失败，请稍后重试", "error");
+        }
+      } finally {
+        loading = false;
+        tbody.removeAttribute("aria-busy");
+        stopRefresh();
+      }
+    }
+    refreshButton?.addEventListener("click", () => load(false));
+    return load(true);
+  }
+
+  const tabInitializers = {
+    security: { ready: () => document.getElementById("config-form"), init: () => initConfig() },
+    cache: { ready: () => document.getElementById("navigation-cache-enabled"), init: () => initNavigationCache() },
+    site: { ready: () => document.getElementById("site-form"), init: () => initSite() },
+    devices: { ready: () => document.getElementById("sessions-body"), init: () => initSessions() },
+    "login-logs": { ready: () => document.getElementById("login-logs-body"), init: () => initLoginLogs() }
+  };
+  const tabPromises = new Map();
+
+  function initTab(tab) {
+    const key = tab === "loginLogs" ? "login-logs" : tab;
+    if (tabPromises.has(key)) return tabPromises.get(key);
+    const target = tabInitializers[key];
+    if (!target) return Promise.resolve();
+    // A lazy-loaded panel may not have been inserted yet; do not consume its one-time initialization.
+    if (!target.ready()) return Promise.resolve();
+    const promise = Promise.resolve(target.init());
+    tabPromises.set(key, promise);
+    return promise;
+  }
+
+  window.AppSettings = Object.freeze({ initTab });
   initSidebar();
-  loadSiteMetadata();
-  initNavigationCache();
-  initConfig();
-  initSite();
-  initSessions();
+  ensureLoginLogsNavigation();
+  if (document.body?.classList?.contains("settings-page")) loadSiteMetadata();
+  // Full-page settings documents self-initialize; the homepage modal calls initTab for its active tab.
+  if (document.body?.classList?.contains("settings-page")) {
+    if (document.getElementById("config-form")) initTab("security");
+    if (document.getElementById("navigation-cache-enabled")) initTab("cache");
+    if (document.getElementById("site-form")) initTab("site");
+    if (document.getElementById("sessions-body")) initTab("devices");
+    if (document.getElementById("login-logs-body")) initTab("login-logs");
+  }
 })();

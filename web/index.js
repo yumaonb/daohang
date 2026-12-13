@@ -33,7 +33,11 @@
     loadingEditor: false,
     editorPromise: null,
     settingsPromise: null,
+    sessionVerification: null,
     settingsLoaded: false,
+    settingsPagePromises: new Map(),
+    settingsTabPromises: new Map(),
+    settingsLoadedViews: new Set(),
     settingsActiveTab: "security",
     settingsCloseTimer: 0,
     editETag: null,
@@ -178,8 +182,9 @@
     if (message) window.AppToast.show(message, kind || "info");
   }
 
-  function updateBeforeUnload() {
-    window.onbeforeunload = isDirty() ? () => true : null;
+  function updateBeforeUnload(changed) {
+    const hasChanges = typeof changed === "boolean" ? changed : isDirty();
+    window.onbeforeunload = hasChanges ? () => true : null;
   }
 
   function syncEditButton() {
@@ -201,11 +206,11 @@
     else button.removeAttribute("aria-busy");
   }
 
-  function syncChrome() {
+  function syncChrome(changed) {
     syncSearchAction();
     syncEditButton();
     document.body.classList.toggle("is-editing", state.editing);
-    updateBeforeUnload();
+    updateBeforeUnload(changed);
     elements.refresh.disabled = state.editing || window.NavData.getStatus().saving;
   }
 
@@ -245,7 +250,7 @@
     cancelReadOnlyRender();
     elements.categories.replaceChildren();
     elements.categoryNav.replaceChildren();
-    syncChrome();
+    syncChrome(false);
     state.dataNotice = "";
   }
 
@@ -438,6 +443,8 @@
         break;
       }
     }
+    // Commit this batch now so large navigations appear progressively.
+    if (job.stage.childNodes.length) elements.categories.append(job.stage);
     return job.categoryIndex >= job.categories.length;
   }
 
@@ -474,7 +481,7 @@
     state.renderJob = null;
     state.renderHandle = 0;
     state.renderHandleKind = "";
-    elements.categories.replaceChildren(job.stage);
+
     if (typeof job.onComplete === "function") job.onComplete();
   }
 
@@ -484,6 +491,7 @@
       : null;
     cancelReadOnlyRender();
     buildCategoryNavigation();
+    elements.categories.replaceChildren();
     const sourceCategories = state.saved.categories;
     if (sourceCategories.length === 0) {
       elements.categories.replaceChildren(
@@ -530,7 +538,7 @@
 
     const scriptPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = assetURL("edit.js", "/assets/edit.js?v=20261212-1");
+      script.src = assetURL("edit.js", "/assets/edit.js?v=20261213-1");
       script.async = true;
       script.addEventListener("load", resolve, { once: true });
       script.addEventListener("error", () => reject(new Error("编辑模式加载失败")), { once: true });
@@ -568,40 +576,59 @@
     });
   }
 
-  async function loadSettingsPages() {
-    const routes = [
-      ["security", "/settings"],
-      ["site", "/settings/site"],
-      ["devices", "/settings/devices"]
-    ];
-    const pages = await Promise.all(routes.map(async ([key, route]) => {
-      const response = await fetch(route, { credentials: "same-origin", cache: "no-cache" });
-      if (!response.ok) throw new Error("设置内容加载失败（" + response.status + "）");
-      const parsed = new DOMParser().parseFromString(await response.text(), "text/html");
-      const main = parsed.querySelector(".settings-main");
-      if (!main) throw new Error("设置内容格式无效，请重新登录后重试");
-      const view = elements.settingsModal.querySelector('[data-settings-view="' + key + '"]');
-      if (key === "security") {
-        const cacheSettings = main.querySelector(".cache-settings");
-        if (cacheSettings) {
-          const cacheView = elements.settingsModal.querySelector('[data-settings-view="cache"]');
-          cacheView.replaceChildren(document.importNode(cacheSettings, true));
-          cacheSettings.remove();
-        }
-      }
+  const SETTINGS_PAGE_ROUTES = Object.freeze({
+    security: "/settings",
+    cache: "/settings",
+    site: "/settings/site",
+    devices: "/settings/devices",
+    "login-logs": "/settings/login-logs"
+  });
+
+  async function loadSettingsPages(tabName) {
+    if (state.settingsLoadedViews.has(tabName)) return;
+    const route = SETTINGS_PAGE_ROUTES[tabName];
+    const view = elements.settingsModal.querySelector('[data-settings-view="' + tabName + '"]');
+    if (!route || !view) throw new Error("设置页面不存在，请刷新后重试");
+
+    let pagePromise = state.settingsPagePromises.get(route);
+    if (!pagePromise) {
+      pagePromise = (async () => {
+        const response = await fetch(route, { credentials: "same-origin", cache: "no-cache" });
+        if (!response.ok) throw new Error("设置内容加载失败（" + response.status + "）");
+        const parsed = new DOMParser().parseFromString(await response.text(), "text/html");
+        const main = parsed.querySelector(".settings-main");
+        if (!main) throw new Error("设置内容格式无效，请重新登录后重试");
+        return { parsed, main };
+      })();
+      state.settingsPagePromises.set(route, pagePromise);
+      pagePromise.catch(() => {
+        if (state.settingsPagePromises.get(route) === pagePromise) state.settingsPagePromises.delete(route);
+      });
+    }
+
+    const { parsed, main } = await pagePromise;
+    if (state.settingsLoadedViews.has(tabName)) return;
+    if (tabName === "security") {
+      const children = Array.from(main.children).filter((child) => !child.matches(".cache-settings"));
+      view.replaceChildren(...children.map((child) => document.importNode(child, true)));
+    } else if (tabName === "cache") {
+      const cacheSettings = main.querySelector(".cache-settings");
+      if (!cacheSettings) throw new Error("缓存设置内容缺失，请刷新后重试");
+      view.replaceChildren(document.importNode(cacheSettings, true));
+    } else {
       view.replaceChildren(...Array.from(main.children, (child) => document.importNode(child, true)));
-      if (key === "devices") {
+      if (tabName === "devices") {
         const drawer = parsed.querySelector(".right-drawer");
         if (drawer) view.append(document.importNode(drawer, true));
       }
-    }));
-    return pages;
+    }
+    state.settingsLoadedViews.add(tabName);
   }
 
   function loadSettingsScript() {
     return new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = assetURL("settings.js", "/assets/settings.js?v=20261212-3");
+      script.src = assetURL("settings.js", "/assets/settings.js?v=20261213-3");
       script.async = true;
       script.addEventListener("load", resolve, { once: true });
       script.addEventListener("error", () => {
@@ -612,23 +639,43 @@
     });
   }
 
+  function reportSettingsLoadError(error) {
+    window.AppToast.show(error?.message || "设置加载失败，请重试。", "error");
+  }
+
+  function initializeSettingsTab(tabName) {
+    if (!state.settingsLoaded) return Promise.resolve();
+    let pending = state.settingsTabPromises.get(tabName);
+    if (pending) return pending;
+    pending = (async () => {
+      await loadSettingsPages(tabName);
+      const settings = window.AppSettings;
+      if (settings && typeof settings.initTab === "function") await settings.initTab(tabName);
+    })();
+    state.settingsTabPromises.set(tabName, pending);
+    pending.catch(() => {
+      if (state.settingsTabPromises.get(tabName) === pending) state.settingsTabPromises.delete(tabName);
+    });
+    return pending;
+  }
+
   async function ensureSettings() {
-    if (state.settingsLoaded) return;
+    if (state.settingsLoaded) return initializeSettingsTab(state.settingsActiveTab);
     if (state.settingsPromise) return state.settingsPromise;
     state.settingsPromise = (async () => {
-      await Promise.all([loadSettingsStyles(), loadSettingsPages()]);
+      await Promise.all([loadSettingsStyles(), loadSettingsPages(state.settingsActiveTab)]);
       await loadSettingsScript();
       state.settingsLoaded = true;
       elements.settingsModal.setAttribute("aria-busy", "false");
       elements.settingsModalLoading.hidden = true;
       elements.settingsModalContent.setAttribute("aria-busy", "false");
-      selectSettingsTab(state.settingsActiveTab);
+      await selectSettingsTab(state.settingsActiveTab);
     })().catch((error) => {
       state.settingsPromise = null;
       elements.settingsModal.setAttribute("aria-busy", "false");
       elements.settingsModalLoading.hidden = true;
       elements.settingsModalContent.setAttribute("aria-busy", "false");
-      window.AppToast.show(error.message || "设置加载失败，请重试。", "error");
+      reportSettingsLoadError(error);
       throw error;
     });
     return state.settingsPromise;
@@ -645,6 +692,32 @@
     for (const view of elements.settingsModal.querySelectorAll("[data-settings-view]")) {
       view.hidden = view.dataset.settingsView !== name;
     }
+    return initializeSettingsTab(name);
+  }
+
+  function ensureLoginLogsTab() {
+    const tabs = elements.settingsModal.querySelector(".settings-modal-tabs");
+    if (!tabs || elements.settingsModal.querySelector('[data-settings-tab="login-logs"]')) return;
+    const tab = document.createElement("button");
+    tab.className = "settings-modal-tab";
+    tab.id = "settings-tab-login-logs";
+    tab.type = "button";
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", "false");
+    tab.setAttribute("aria-controls", "settings-panel-login-logs");
+    tab.tabIndex = -1;
+    tab.dataset.settingsTab = "login-logs";
+    tab.textContent = "登录日志";
+    tabs.append(tab);
+
+    const view = document.createElement("section");
+    view.className = "settings-modal-view";
+    view.id = "settings-panel-login-logs";
+    view.setAttribute("role", "tabpanel");
+    view.setAttribute("aria-labelledby", tab.id);
+    view.dataset.settingsView = "login-logs";
+    view.hidden = true;
+    elements.settingsModalContent.append(view);
   }
 
   function openSettings() {
@@ -675,11 +748,14 @@
   }
 
   function initSettingsModal() {
+    ensureLoginLogsTab();
     elements.settingsTrigger.addEventListener("click", openSettings);
     elements.settingsModalClose.addEventListener("click", closeSettings);
     elements.settingsModalBackdrop.addEventListener("click", closeSettings);
     for (const tab of elements.settingsModal.querySelectorAll("[data-settings-tab]")) {
-      tab.addEventListener("click", () => selectSettingsTab(tab.dataset.settingsTab));
+      tab.addEventListener("click", () => {
+        selectSettingsTab(tab.dataset.settingsTab).catch(reportSettingsLoadError);
+      });
       tab.addEventListener("keydown", (event) => {
         if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
@@ -687,7 +763,7 @@
         const index = tabs.indexOf(tab);
         const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
           : (index + (["ArrowRight", "ArrowDown"].includes(event.key) ? 1 : tabs.length - 1)) % tabs.length;
-        selectSettingsTab(tabs[next].dataset.settingsTab, true);
+        selectSettingsTab(tabs[next].dataset.settingsTab, true).catch(reportSettingsLoadError);
       });
     }
     document.addEventListener("keydown", (event) => {
@@ -727,10 +803,10 @@
     setIconButtonLoading(elements.editButton, true);
     try {
       await ensureEditor();
+      await window.NavigationEditor.enter();
       setIconButtonLoading(elements.editButton, false);
       state.loadingEditor = false;
       syncChrome();
-      window.NavigationEditor.enter();
     } catch (error) {
       setIconButtonLoading(elements.editButton, false);
       state.loadingEditor = false;
@@ -751,9 +827,19 @@
     startEditing();
   }
 
+  function confirmSession() {
+    if (state.sessionVerified) return Promise.resolve();
+    if (state.sessionVerification) return state.sessionVerification;
+    state.sessionVerification = requestJSON("/api/config").then(() => {
+      state.sessionVerified = true;
+    }).finally(() => {
+      state.sessionVerification = null;
+    });
+    return state.sessionVerification;
+  }
+
   async function load(force = false, notify = false) {
     if (state.editing) return;
-    const verifySession = force || !state.sessionVerified;
     const firstLoad = !state.loaded;
     elements.categories.setAttribute("aria-busy", "true");
     if (firstLoad) elements.categories.replaceChildren(createNavigationSkeleton());
@@ -761,8 +847,11 @@
     elements.refresh.classList.add("is-loading");
     elements.refresh.setAttribute("aria-busy", "true");
     try {
-      const data = await window.NavData.load({ force: verifySession });
-      state.sessionVerified = true;
+      // Never reveal an IndexedDB snapshot until the current API session has been
+      // confirmed. /api/config is a small authenticated endpoint; API base scope
+      // keeps snapshots isolated between configured backends.
+      await confirmSession();
+      const data = await window.NavData.load({ force });
       adoptNavigation(data);
       setStatus("");
       if (notify) window.AppToast.show("导航已刷新", "success");
@@ -876,7 +965,7 @@
       state.draft = cloneNavigation(state.saved);
       state.editETag = state.viewETag;
       state.editing = true;
-      syncChrome();
+      syncChrome(false);
     },
     exitEditing(savedValue, options) {
       if (savedValue) {
@@ -895,7 +984,7 @@
           state.viewETag = snapshot.etag;
         }
       }
-      syncChrome();
+      syncChrome(false);
       renderReadOnly(options);
     }
   };
@@ -942,5 +1031,5 @@
   initSettingsModal();
   syncChrome();
   updateBackToTop();
-  load(true);
+  load(false);
 })();

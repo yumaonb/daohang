@@ -106,7 +106,8 @@ test("current HTML scripts exist and execute config before api, cache, and page 
     ["login.html", "login.html", "login"],
     ["settings.html", "settings.html", "settings"],
     ["settings-site.html", "settings/site.html", "settings"],
-    ["settings-devices.html", "settings/devices.html", "settings"]
+    ["settings-devices.html", "settings/devices.html", "settings"],
+    ["settings-login-logs.html", "settings/login-logs.html", "settings"]
   ];
   for (const [sourcePage, outputPage, entry] of pages) {
     const original = await readFile(path.join(root, "web", sourcePage), "utf8");
@@ -169,7 +170,7 @@ test("emits clean-URL page files without rewrite redirects", async (t) => {
   const root = await fixture(t);
   await buildFrontend({ root });
   const output = path.join(root, "dist", "pages");
-  for (const page of ["index.html", "login.html", "settings.html", "settings/site.html", "settings/devices.html"]) {
+  for (const page of ["index.html", "login.html", "settings.html", "settings/site.html", "settings/devices.html", "settings/login-logs.html"]) {
     assert.ok((await readFile(path.join(output, page))).length > 0, `Missing ${page}`);
   }
   await assert.rejects(readFile(path.join(output, "_redirects")), { code: "ENOENT" });
@@ -189,7 +190,7 @@ test("ships no files outside the allowlist and revalidates HTML and config", asy
     assert.doesNotMatch(content, /must-not-ship|private-data/);
   }
   const headers = await readFile(path.join(output, "_headers"), "utf8");
-  for (const route of ["/", "/login", "/settings", "/settings/site", "/settings/devices"]) {
+  for (const route of ["/", "/login", "/settings", "/settings/site", "/settings/devices", "/settings/login-logs"]) {
     assert.match(headers, new RegExp(`^${route.replaceAll("/", "\\/")}\\n  Cache-Control: public, max-age=0, must-revalidate$`, "m"));
   }
   assert.match(headers, /\/\*\.html[\s\S]*max-age=0, must-revalidate/);

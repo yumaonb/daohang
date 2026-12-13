@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
   <title>安全设置 · __SITE_TITLE__</title>
-  <link rel="stylesheet" href="/assets/settings.css?v=20261212-3">
+  <link rel="stylesheet" href="/assets/settings.css?v=20261213-3">
   <link rel="stylesheet" href="/assets/toast.css?v=20261212-1">
-  <script src="/assets/api.js" defer></script>
-  <script src="/assets/navigation-cache.js" defer></script>
+  <script src="/assets/api.js?v=20261213-1" defer></script>
+  <script src="/assets/navigation-cache.js?v=20261213-1" defer></script>
   <script src="/assets/toast.js?v=20261212-1" defer></script>
-  <script src="/assets/settings.js?v=20261212-3" defer></script>
+  <script src="/assets/settings.js?v=20261213-3" defer></script>
 </head>
 <body class="settings-page">
   <button class="settings-backdrop" id="settings-backdrop" type="button" aria-label="关闭设置导航" tabindex="-1"></button>
@@ -25,6 +25,7 @@
         <a class="settings-nav-item" href="/settings" aria-current="page">安全设置</a>
         <a class="settings-nav-item" href="/settings/site">站点设置</a>
         <a class="settings-nav-item" href="/settings/devices">登录设备</a>
+        <a class="settings-nav-item" href="/settings/login-logs">登录日志</a>
       </nav>
 
       <div class="settings-sidebar-footer">
@@ -50,10 +51,11 @@
         <label class="field" for="session-timeout">
           <span class="field-label">登录超时（天）</span>
           <span class="field-control">
-            <input id="session-timeout" name="session_timeout_days" type="number" min="1" max="400" step="1" inputmode="numeric" required disabled>
+            <input id="session-timeout" name="session_timeout_days" type="number" min="1" max="400" step="1" inputmode="numeric" aria-describedby="session-timeout-hint session-timeout-error" required disabled>
             <span class="skeleton skeleton-field" aria-hidden="true"></span>
           </span>
-          <small>1 至 400 天</small>
+          <small id="session-timeout-hint">1 至 400 天</small>
+          <small class="field-error" id="session-timeout-error" aria-live="polite"></small>
         </label>
         <div class="field field-switch">
           <span class="field-label">开启访问密码</span>
@@ -64,6 +66,15 @@
           </label>
           <small>关闭后，访问导航无需密码。</small>
         </div>
+        <label class="field" for="login-log-limit">
+          <span class="field-label">登录日志保留上限</span>
+          <span class="field-control">
+            <input id="login-log-limit" name="login_log_limit" type="number" inputmode="numeric" min="1" max="1000" step="1" value="100" aria-describedby="login-log-limit-hint login-log-limit-error" required disabled>
+            <span class="skeleton skeleton-field" aria-hidden="true"></span>
+          </span>
+          <small id="login-log-limit-hint">保留最近 1 至 1000 条登录记录</small>
+          <small class="field-error" id="login-log-limit-error" aria-live="polite"></small>
+        </label>
         <div class="form-actions">
           <button class="button button-primary" id="save-config-button" type="submit" disabled>保存设置</button>
         </div>

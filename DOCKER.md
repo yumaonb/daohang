@@ -21,12 +21,13 @@ docker buildx build \
   --load .
 ```
 
-如果目标机器不能直接拉取构建结果，在电脑上导出并传到玩客云：
+如果目标机器不能直接拉取构建结果，在电脑上导出 Docker 镜像归档并传到玩客云（这是 `docker save` 镜像包，不是单独的程序二进制压缩包）：
 
 ```bash
-docker save daohang:armv7 | gzip > daohang-armv7.tar.gz
-# 在玩客云上执行
-gzip -dc daohang-armv7.tar.gz | docker load
+mkdir -p dist
+docker save daohang:armv7 | gzip > dist/daohang-armv7-image.tar.gz
+# 将该文件传到玩客云后执行
+gzip -dc dist/daohang-armv7-image.tar.gz | docker load
 ```
 
 已经把源码传到玩客云、且设备资源足够时，也可以直接在设备上执行 `docker compose build`。

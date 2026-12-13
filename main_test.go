@@ -623,6 +623,197 @@ func TestGzipMiddlewareAndSecurityHeaders(t *testing.T) {
 	}
 }
 
+func TestLoginLogStorePersistsWithHardLimitAndMinimalData(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(oldWD) }()
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := newLoginLogStore(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 3; i++ {
+		if err := logs.append(loginLogEntry{Time: time.Date(2026, 1, i, 0, 0, 0, 0, time.UTC).Format(time.RFC3339), IP: "192.0.2.123", UserAgent: "browser\n" + strings.Repeat("a", 300), Success: i == 3, Reason: "invalid_credentials"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := logs.list()
+	if len(got) != 2 || got[0].Success != true || got[1].Success != false {
+		t.Fatalf("wrong newest-first cap: %+v", got)
+	}
+	if got[0].IP != "192.0.2.0/24" || len(got[0].UserAgent) > 256 {
+		t.Fatalf("login data not minimized: %+v", got[0])
+	}
+	data, err := os.ReadFile(loginLogsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte("password")) || bytes.Contains(data, []byte("token")) {
+		t.Fatalf("sensitive credential material found in log: %s", data)
+	}
+	reloaded, err := newLoginLogStore(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.list()) != 1 || !reloaded.list()[0].Success {
+		t.Fatalf("reload did not enforce fixed cap: %+v", reloaded.list())
+	}
+}
+
+func TestNoisyLoginLogEventsAreDeduplicated(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(oldWD) }()
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := newLoginLogStore(20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 10; i++ {
+		if err := logs.append(loginLogEntry{IP: "192.0.2.123", Reason: "rate_limited"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		if err := logs.append(loginLogEntry{IP: "192.0.2.123", Reason: "invalid_credentials"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := logs.list(); len(got) != 3 {
+		t.Fatalf("expected one noisy event plus both credential attempts, got %+v", got)
+	}
+}
+
+func TestLoginLogRouteRequiresSessionAndReturnsContract(t *testing.T) {
+	oldWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(oldWD) }()
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	logs, err := newLoginLogStore(defaultLoginLogLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := logs.append(loginLogEntry{Time: "2026-12-13T00:00:00Z", IP: "198.51.100.42", UserAgent: "browser", Success: false, Reason: "invalid_credentials"}); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{store: &store{cfg: Config{SessionTimeoutDays: defaultSessionDays, SiteTitle: "test", PasswordEnabled: true, LoginLogLimit: defaultLoginLogLimit}, loginLogs: logs}, sessions: &sessionStore{sessions: make(map[string]*sessionRecord)}}
+	pageUnauthorized := httptest.NewRecorder()
+	s.route(pageUnauthorized, httptest.NewRequest(http.MethodGet, "/settings/login-logs", nil))
+	if pageUnauthorized.Code != http.StatusFound {
+		t.Fatalf("login-log page should require session: status=%d", pageUnauthorized.Code)
+	}
+	unauthorized := httptest.NewRecorder()
+	s.route(unauthorized, httptest.NewRequest(http.MethodGet, "/api/login-logs", nil))
+	if unauthorized.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status=%d", unauthorized.Code)
+	}
+	token, err := s.sessions.create(time.Now(), "192.0.2.10", "browser")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageReq := httptest.NewRequest(http.MethodGet, "/settings/login-logs", nil)
+	pageReq.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+	pageResponse := httptest.NewRecorder()
+	s.route(pageResponse, pageReq)
+	if pageResponse.Code != http.StatusOK || pageResponse.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("login-log page status=%d headers=%v", pageResponse.Code, pageResponse.Header())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/login-logs", nil)
+	req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+	response := httptest.NewRecorder()
+	s.route(response, req)
+	if response.Code != http.StatusOK || response.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("authenticated response status=%d headers=%v", response.Code, response.Header())
+	}
+	var payload struct {
+		Logs []loginLogEntry `json:"logs"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Logs) != 1 || payload.Logs[0].Reason != "invalid_credentials" {
+		t.Fatalf("wrong response contract: %s", response.Body.String())
+	}
+}
+
+func TestLoginLimiterHasHardCapacity(t *testing.T) {
+	l := &loginLimiter{ips: make(map[string]loginAttempt)}
+	now := time.Now()
+	for i := 0; i < maxLoginLimiterIPs+100; i++ {
+		l.recordFailure(strconv.Itoa(i), now)
+	}
+	if len(l.ips) > maxLoginLimiterIPs || len(l.expiry.items) > maxLoginLimiterIPs {
+		t.Fatalf("limiter exceeded cap: ips=%d expiry=%d", len(l.ips), len(l.expiry.items))
+	}
+}
+
+func TestStaticAssetsHaveEncodedValidatorsAndPagesAreNoStore(t *testing.T) {
+	if err := preloadStaticAssets(); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{store: &store{cfg: Config{SiteTitle: "test", LoginLogLimit: defaultLoginLogLimit}}}
+	plainReq := httptest.NewRequest(http.MethodGet, "/assets/edit.js", nil)
+	plain := httptest.NewRecorder()
+	s.route(plain, plainReq)
+	if plain.Code != http.StatusOK || plain.Header().Get("ETag") == "" || plain.Header().Get("Cache-Control") != staticAssetCache {
+		t.Fatalf("plain asset headers: %d %v", plain.Code, plain.Header())
+	}
+	versionedReq := httptest.NewRequest(http.MethodGet, "/assets/edit.js?v=release-1", nil)
+	versioned := httptest.NewRecorder()
+	s.route(versioned, versionedReq)
+	if versioned.Code != http.StatusOK || versioned.Header().Get("Cache-Control") != versionedAssetCache {
+		t.Fatalf("versioned asset cache policy: %d %v", versioned.Code, versioned.Header())
+	}
+	conditional := httptest.NewRequest(http.MethodGet, "/assets/edit.js", nil)
+	conditional.Header.Set("If-None-Match", plain.Header().Get("ETag"))
+	notModified := httptest.NewRecorder()
+	s.route(notModified, conditional)
+	if notModified.Code != http.StatusNotModified || notModified.Body.Len() != 0 {
+		t.Fatalf("conditional identity response: %d bytes=%d", notModified.Code, notModified.Body.Len())
+	}
+	compressedReq := httptest.NewRequest(http.MethodGet, "/assets/edit.js", nil)
+	compressedReq.Header.Set("Accept-Encoding", "gzip")
+	compressed := httptest.NewRecorder()
+	s.gzipMiddleware(http.HandlerFunc(s.route)).ServeHTTP(compressed, compressedReq)
+	if compressed.Code != http.StatusOK || compressed.Header().Get("Content-Encoding") != "gzip" || compressed.Header().Get("ETag") == plain.Header().Get("ETag") || !strings.Contains(compressed.Header().Get("Vary"), "Accept-Encoding") {
+		t.Fatalf("gzip asset headers: %d %v", compressed.Code, compressed.Header())
+	}
+	gzipConditional := httptest.NewRequest(http.MethodGet, "/assets/edit.js", nil)
+	gzipConditional.Header.Set("Accept-Encoding", "gzip")
+	gzipConditional.Header.Set("If-None-Match", compressed.Header().Get("ETag"))
+	gzip304 := httptest.NewRecorder()
+	s.gzipMiddleware(http.HandlerFunc(s.route)).ServeHTTP(gzip304, gzipConditional)
+	if gzip304.Code != http.StatusNotModified || gzip304.Body.Len() != 0 {
+		t.Fatalf("conditional gzip response: %d bytes=%d", gzip304.Code, gzip304.Body.Len())
+	}
+	page := httptest.NewRecorder()
+	s.serveHTML(page, "web/login.html")
+	if page.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("HTML page cache policy=%q", page.Header().Get("Cache-Control"))
+	}
+}
+
 func TestStaticAssetCacheAndSessionPruning(t *testing.T) {
 	s := &server{}
 	assets := []struct {
@@ -804,15 +995,24 @@ func TestAPIProtectionLoginAndAtomicSaves(t *testing.T) {
 		t.Fatal("revoked secondary session still valid")
 	}
 
-	configBody := `{"session_timeout_days":30}`
+	configBody := `{"session_timeout_days":30,"login_log_limit":4}`
 	req = httptest.NewRequest(http.MethodPost, origin+"/api/config", strings.NewReader(configBody))
 	req.Header.Set("Origin", origin)
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(sessionCookie)
 	w = httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
-	if w.Code != http.StatusOK || s.store.config().SessionTimeoutDays != 30 {
+	if w.Code != http.StatusOK || s.store.config().SessionTimeoutDays != 30 || s.store.config().LoginLogLimit != 4 {
 		t.Fatalf("config save failed: %d %s", w.Code, w.Body.String())
+	}
+	badLimit := httptest.NewRequest(http.MethodPost, origin+"/api/config", strings.NewReader(`{"login_log_limit":0}`))
+	badLimit.Header.Set("Origin", origin)
+	badLimit.Header.Set("Content-Type", "application/json")
+	badLimit.AddCookie(sessionCookie)
+	badLimitResponse := httptest.NewRecorder()
+	handler.ServeHTTP(badLimitResponse, badLimit)
+	if badLimitResponse.Code != http.StatusBadRequest || s.store.config().LoginLogLimit != 4 {
+		t.Fatalf("zero login log limit was accepted: %d %s", badLimitResponse.Code, badLimitResponse.Body.String())
 	}
 
 	baseline := httptest.NewRequest(http.MethodGet, origin+"/api/data", nil)

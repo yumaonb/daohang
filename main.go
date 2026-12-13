@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"container/heap"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -37,40 +38,46 @@ import (
 )
 
 const (
-	listenAddrDefault   = "127.0.0.1:8080"
-	dataDir             = "./data"
-	navigationPath      = "./data/navigation.json"
-	navigationJSPath    = "./data/navigation.js"
-	configPath          = "./data/config.json"
-	sessionsPath        = "./data/sessions.json"
-	cookieName          = "nav_session"
-	maxJSONBody         = 1 << 20
-	maxLoginBody        = 8 << 10
-	maxCategories       = 100
-	maxBookmarks        = 200
-	maxTextRunes        = 100
-	maxDescriptionRunes = 240
-	defaultSiteTitle    = "我的导航"
-	maxTitleRunes       = 30
-	maxURLBytes         = 2048
-	sessionTokenBytes   = 32
-	ipFailureLimit      = 5
-	loginLockWindow     = 15 * time.Minute
-	sessionIDLength     = 12
-	sessionWriteDelay   = time.Minute
-	maxUserAgentBytes   = 512
-	maxSessions         = 64
-	maxSiteOrigins      = 32
-	minSessionDays      = 1
-	maxSessionDays      = 400
-	defaultSessionDays  = 7
-	loginQueueSize      = 3
-	challengeAfterFail  = 2
-	globalChallengeAt   = 3
-	challengeDifficulty = 16
-	challengeTTL        = 2 * time.Minute
-	maxChallenges       = 128
-	staticAssetCache    = "no-store"
+	listenAddrDefault    = "127.0.0.1:8080"
+	dataDir              = "./data"
+	navigationPath       = "./data/navigation.json"
+	navigationJSPath     = "./data/navigation.js"
+	configPath           = "./data/config.json"
+	sessionsPath         = "./data/sessions.json"
+	loginLogsPath        = "./data/login-logs.json"
+	cookieName           = "nav_session"
+	maxJSONBody          = 1 << 20
+	maxLoginBody         = 8 << 10
+	maxCategories        = 100
+	maxBookmarks         = 200
+	maxTextRunes         = 100
+	maxDescriptionRunes  = 240
+	defaultSiteTitle     = "我的导航"
+	maxTitleRunes        = 30
+	maxURLBytes          = 2048
+	sessionTokenBytes    = 32
+	ipFailureLimit       = 5
+	loginLockWindow      = 15 * time.Minute
+	sessionIDLength      = 12
+	sessionWriteDelay    = time.Minute
+	maxUserAgentBytes    = 512
+	maxSessions          = 64
+	maxSiteOrigins       = 32
+	minSessionDays       = 1
+	maxSessionDays       = 400
+	defaultSessionDays   = 7
+	defaultLoginLogLimit = 100
+	minLoginLogLimit     = 1
+	maxLoginLogLimit     = 1000
+	maxLoginLimiterIPs   = 4096
+	loginQueueSize       = 3
+	challengeAfterFail   = 2
+	globalChallengeAt    = 3
+	challengeDifficulty  = 16
+	challengeTTL         = 2 * time.Minute
+	maxChallenges        = 128
+	staticAssetCache     = "max-age=0, must-revalidate"
+	versionedAssetCache  = "public, max-age=31536000, immutable"
 )
 
 //go:embed web/*
@@ -96,6 +103,7 @@ type Config struct {
 	SessionTimeoutDays int    `json:"session_timeout_days"`
 	SiteTitle          string `json:"site_title"`
 	PasswordEnabled    bool   `json:"password_enabled"`
+	LoginLogLimit      int    `json:"login_log_limit"`
 }
 
 type passwordHash struct {
@@ -142,9 +150,43 @@ type loginAttempt struct {
 	lockedUntil time.Time
 }
 
+type loginExpiryItem struct {
+	ip      string
+	expires time.Time
+	index   int
+}
+type loginExpiryHeap struct {
+	items   []loginExpiryItem
+	indices map[string]int
+}
+
+func (h loginExpiryHeap) Len() int           { return len(h.items) }
+func (h loginExpiryHeap) Less(i, j int) bool { return h.items[i].expires.Before(h.items[j].expires) }
+func (h loginExpiryHeap) Swap(i, j int) {
+	h.items[i], h.items[j] = h.items[j], h.items[i]
+	h.items[i].index = i
+	h.items[j].index = j
+	h.indices[h.items[i].ip] = i
+	h.indices[h.items[j].ip] = j
+}
+func (h *loginExpiryHeap) Push(value any) {
+	item := value.(loginExpiryItem)
+	item.index = len(h.items)
+	h.items = append(h.items, item)
+	h.indices[item.ip] = item.index
+}
+func (h *loginExpiryHeap) Pop() any {
+	n := len(h.items)
+	value := h.items[n-1]
+	delete(h.indices, value.ip)
+	h.items = h.items[:n-1]
+	return value
+}
+
 type loginLimiter struct {
 	mu                sync.Mutex
 	ips               map[string]loginAttempt
+	expiry            loginExpiryHeap
 	globalFailures    int
 	globalWindowStart time.Time
 }
@@ -167,14 +209,16 @@ type loginChallengeResponse struct {
 }
 
 type store struct {
-	navMu   sync.RWMutex
-	nav     Navigation
-	navJSON []byte
-	navGzip []byte
-	navETag string
-	cfgMu   sync.RWMutex
-	cfg     Config
-	writeMu sync.Mutex
+	navMu         sync.RWMutex
+	nav           Navigation
+	navJSON       []byte
+	navGzip       []byte
+	navETag       string
+	cfgMu         sync.RWMutex
+	cfg           Config
+	writeMu       sync.Mutex
+	loginLogs     *loginLogStore
+	loginLogsOnce sync.Once
 }
 
 type navigationSnapshot struct {
@@ -227,6 +271,9 @@ func loadEnvFile() error {
 }
 
 func run() error {
+	if err := preloadStaticAssets(); err != nil {
+		return fmt.Errorf("预加载内嵌静态资源失败: %w", err)
+	}
 	address := os.Getenv("LISTEN_ADDR")
 	if address == "" {
 		address = listenAddrDefault
@@ -290,7 +337,7 @@ func newStore() (*store, error) {
 	}
 	st := &store{
 		nav: Navigation{Categories: []Category{}},
-		cfg: Config{SessionTimeoutDays: 7, SiteTitle: defaultSiteTitle, PasswordEnabled: true},
+		cfg: Config{SessionTimeoutDays: 7, SiteTitle: defaultSiteTitle, PasswordEnabled: true, LoginLogLimit: defaultLoginLogLimit},
 	}
 	data, err := os.ReadFile(navigationPath)
 	switch {
@@ -323,6 +370,7 @@ func newStore() (*store, error) {
 			SessionTimeoutDays *int    `json:"session_timeout_days"`
 			SiteTitle          *string `json:"site_title"`
 			PasswordEnabled    *bool   `json:"password_enabled"`
+			LoginLogLimit      *int    `json:"login_log_limit"`
 		}
 		if err := json.Unmarshal(data, &raw); err != nil {
 			return nil, fmt.Errorf("config.json 解析失败: %w", err)
@@ -336,6 +384,12 @@ func newStore() (*store, error) {
 		}
 		if raw.PasswordEnabled != nil {
 			st.cfg.PasswordEnabled = *raw.PasswordEnabled
+		}
+		if raw.LoginLogLimit != nil {
+			st.cfg.LoginLogLimit = *raw.LoginLogLimit
+		}
+		if st.cfg.LoginLogLimit < minLoginLogLimit || st.cfg.LoginLogLimit > maxLoginLogLimit {
+			st.cfg.LoginLogLimit = defaultLoginLogLimit
 		}
 		// 旧版本允许 0（不过期）和最长 3650 天；启动时收敛到安全范围。
 		if st.cfg.SessionTimeoutDays < minSessionDays {
@@ -351,6 +405,11 @@ func newStore() (*store, error) {
 	default:
 		return nil, fmt.Errorf("读取 config.json 失败: %w", err)
 	}
+	logs, err := newLoginLogStore(st.cfg.LoginLogLimit)
+	if err != nil {
+		return nil, fmt.Errorf("读取 login-logs.json 失败: %w", err)
+	}
+	st.loginLogs = logs
 	return st, nil
 }
 
@@ -413,8 +472,12 @@ func (s *store) navigationSnapshot() navigationSnapshot {
 
 func (s *store) config() Config {
 	s.cfgMu.RLock()
-	defer s.cfgMu.RUnlock()
-	return s.cfg
+	cfg := s.cfg
+	s.cfgMu.RUnlock()
+	if cfg.LoginLogLimit == 0 {
+		cfg.LoginLogLimit = defaultLoginLogLimit
+	}
+	return cfg
 }
 
 func (s *store) saveNavigation(nav Navigation) error {
@@ -490,6 +553,9 @@ func syncNavigationJS(nav Navigation) error {
 }
 
 func (s *store) saveConfig(cfg Config) error {
+	if cfg.LoginLogLimit == 0 { // Backward-compatible zero-value Config literals use the default.
+		cfg.LoginLogLimit = defaultLoginLogLimit
+	}
 	if err := validateConfig(cfg); err != nil {
 		return err
 	}
@@ -506,6 +572,9 @@ func (s *store) saveConfig(cfg Config) error {
 	s.cfgMu.Lock()
 	s.cfg = cfg
 	s.cfgMu.Unlock()
+	if err := s.ensureLoginLogs().setLimit(cfg.LoginLogLimit); err != nil {
+		log.Printf("裁剪登录日志失败: %v", err)
+	}
 	return nil
 }
 
@@ -768,6 +837,11 @@ func (s *sessionStore) validate(token string, timeoutDays int, now time.Time) (b
 		}
 		return false, "", nil
 	}
+	// Another waiting request may already have persisted the sliding timestamp.
+	// Re-check after acquiring the write lock to avoid serial duplicate disk writes.
+	if now.Sub(current.lastUsed) <= sessionWriteDelay {
+		return true, token, nil
+	}
 	next := cloneSessionMap(s.sessions)
 	current = next[key]
 	current.lastUsed = now
@@ -1019,10 +1093,16 @@ func (s *server) clearSessionCookie(w http.ResponseWriter, secure bool) {
 }
 
 func (l *loginLimiter) cleanupLocked(now time.Time) {
-	for ip, attempt := range l.ips {
-		if !now.Before(attempt.lockedUntil) && now.Sub(attempt.lastSeen) >= loginLockWindow {
-			delete(l.ips, ip)
-		}
+	if l.ips == nil {
+		l.ips = make(map[string]loginAttempt)
+	}
+	if l.expiry.indices == nil {
+		l.expiry.indices = make(map[string]int)
+	}
+	// The expiry min-heap makes request-time cleanup proportional only to expired entries.
+	for len(l.expiry.items) > 0 && !now.Before(l.expiry.items[0].expires) {
+		item := heap.Pop(&l.expiry).(loginExpiryItem)
+		delete(l.ips, item.ip)
 	}
 	if !l.globalWindowStart.IsZero() && !now.Before(l.globalWindowStart.Add(loginLockWindow)) {
 		l.globalFailures = 0
@@ -1053,24 +1133,43 @@ func (l *loginLimiter) recordFailure(ip string, now time.Time) bool {
 	if l.globalWindowStart.IsZero() {
 		l.globalWindowStart = now
 	}
-	attempt := l.ips[ip]
-	if !now.Before(attempt.lockedUntil) && now.Sub(attempt.lastSeen) >= loginLockWindow {
-		attempt = loginAttempt{}
+	attempt, exists := l.ips[ip]
+	if !exists && len(l.ips) >= maxLoginLimiterIPs {
+		// Keep memory bounded; the global challenge threshold still protects this case.
+		if l.globalFailures < globalChallengeAt {
+			l.globalFailures++
+		}
+		return true
 	}
-	attempt.failures++
+	if attempt.failures < ipFailureLimit {
+		attempt.failures++
+	}
 	attempt.lastSeen = now
 	if attempt.failures >= ipFailureLimit {
 		attempt.lockedUntil = now.Add(loginLockWindow)
 	}
 	l.ips[ip] = attempt
-	l.globalFailures++
+	item := loginExpiryItem{ip: ip, expires: now.Add(loginLockWindow)}
+	if index, ok := l.expiry.indices[ip]; ok {
+		l.expiry.items[index].expires = item.expires
+		heap.Fix(&l.expiry, index)
+	} else {
+		heap.Push(&l.expiry, item)
+	}
+	if l.globalFailures < globalChallengeAt {
+		l.globalFailures++
+	}
 	return attempt.failures > challengeAfterFail ||
 		l.globalFailures >= globalChallengeAt
 }
 
 func (l *loginLimiter) recordSuccess(ip string) {
 	l.mu.Lock()
+	if index, ok := l.expiry.indices[ip]; ok {
+		heap.Remove(&l.expiry, index)
+	}
 	delete(l.ips, ip)
+	// Clearing a successful address also removes its expiry heap entry.
 	l.globalFailures = 0
 	l.globalWindowStart = time.Time{}
 	l.mu.Unlock()
@@ -1196,6 +1295,8 @@ func (s *server) route(w http.ResponseWriter, r *http.Request) {
 		s.handlePage(w, r, "web/settings-site.html", true)
 	case "/settings/devices":
 		s.handlePage(w, r, "web/settings-devices.html", true)
+	case "/settings/login-logs":
+		s.handlePage(w, r, "web/settings-login-logs.html", true)
 	case "/login":
 		s.handleLoginPage(w, r)
 	case "/assets/app.css", "/assets/login.css", "/assets/settings.css", "/assets/edit.css", "/assets/toast.css", "/assets/index.js", "/assets/edit.js", "/assets/settings.js", "/assets/login.js", "/assets/toast.js", "/assets/api.js", "/assets/navigation-cache.js":
@@ -1210,6 +1311,8 @@ func (s *server) route(w http.ResponseWriter, r *http.Request) {
 		s.handleConfig(w, r)
 	case "/api/sessions":
 		s.handleSessions(w, r)
+	case "/api/login-logs":
+		s.handleLoginLogs(w, r)
 	case "/api/sessions/revoke":
 		s.handleRevokeSession(w, r)
 	case "/api/login":
@@ -1251,53 +1354,142 @@ func (s *server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	s.serveHTML(w, "web/login.html")
 }
 
+type embeddedAsset struct {
+	contentType string
+	identity    []byte
+	compressed  []byte
+	etag        string
+	gzipETag    string
+}
+
+var (
+	staticAssetsOnce sync.Once
+	staticAssets     map[string]embeddedAsset
+	embeddedHTML     map[string][]byte
+	staticAssetsErr  error
+)
+
+var embeddedAssetTypes = map[string]string{
+	"/assets/app.css":             "text/css; charset=utf-8",
+	"/assets/login.css":           "text/css; charset=utf-8",
+	"/assets/settings.css":        "text/css; charset=utf-8",
+	"/assets/edit.css":            "text/css; charset=utf-8",
+	"/assets/toast.css":           "text/css; charset=utf-8",
+	"/assets/index.js":            "text/javascript; charset=utf-8",
+	"/assets/edit.js":             "text/javascript; charset=utf-8",
+	"/assets/settings.js":         "text/javascript; charset=utf-8",
+	"/assets/login.js":            "text/javascript; charset=utf-8",
+	"/assets/toast.js":            "text/javascript; charset=utf-8",
+	"/assets/api.js":              "text/javascript; charset=utf-8",
+	"/assets/navigation-cache.js": "text/javascript; charset=utf-8",
+}
+
+func preloadStaticAssets() error {
+	staticAssetsOnce.Do(func() {
+		assets := make(map[string]embeddedAsset, len(embeddedAssetTypes))
+		pages := make(map[string][]byte, 5)
+		for _, name := range []string{"web/index.html", "web/settings.html", "web/settings-site.html", "web/settings-devices.html", "web/settings-login-logs.html", "web/login.html"} {
+			data, err := webFS.ReadFile(name)
+			if err != nil {
+				staticAssetsErr = err
+				return
+			}
+			pages[name] = append([]byte(nil), data...)
+		}
+		for route, contentType := range embeddedAssetTypes {
+			data, err := webFS.ReadFile("web" + strings.TrimPrefix(route, "/assets"))
+			if err != nil {
+				staticAssetsErr = err
+				return
+			}
+			var compressed bytes.Buffer
+			writer, err := gzip.NewWriterLevel(&compressed, gzip.BestCompression)
+			if err != nil {
+				staticAssetsErr = err
+				return
+			}
+			if _, err := writer.Write(data); err != nil {
+				staticAssetsErr = err
+				_ = writer.Close()
+				return
+			}
+			if err := writer.Close(); err != nil {
+				staticAssetsErr = err
+				return
+			}
+			identityHash := sha256.Sum256(data)
+			gzipHash := sha256.Sum256(compressed.Bytes())
+			assets[route] = embeddedAsset{
+				contentType: contentType,
+				identity:    append([]byte(nil), data...),
+				compressed:  append([]byte(nil), compressed.Bytes()...),
+				etag:        fmt.Sprintf("\"%x\"", identityHash),
+				gzipETag:    fmt.Sprintf("\"%x\"", gzipHash),
+			}
+		}
+		staticAssets = assets
+		embeddedHTML = pages
+	})
+	return staticAssetsErr
+}
+
 func (s *server) handleAsset(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		writeError(w, http.StatusMethodNotAllowed, "请求方法不允许")
 		return
 	}
-	contentTypes := map[string]string{
-		"/assets/app.css":             "text/css; charset=utf-8",
-		"/assets/login.css":           "text/css; charset=utf-8",
-		"/assets/settings.css":        "text/css; charset=utf-8",
-		"/assets/edit.css":            "text/css; charset=utf-8",
-		"/assets/toast.css":           "text/css; charset=utf-8",
-		"/assets/index.js":            "text/javascript; charset=utf-8",
-		"/assets/edit.js":             "text/javascript; charset=utf-8",
-		"/assets/settings.js":         "text/javascript; charset=utf-8",
-		"/assets/login.js":            "text/javascript; charset=utf-8",
-		"/assets/toast.js":            "text/javascript; charset=utf-8",
-		"/assets/api.js":              "text/javascript; charset=utf-8",
-		"/assets/navigation-cache.js": "text/javascript; charset=utf-8",
+	cachePolicy := staticAssetCache
+	if r.URL.Query().Get("v") != "" {
+		cachePolicy = versionedAssetCache
 	}
-	w.Header().Set("Cache-Control", staticAssetCache)
-	s.serveEmbedded(w, "web"+strings.TrimPrefix(r.URL.Path, "/assets"), contentTypes[r.URL.Path])
-}
-
-func (s *server) serveEmbedded(w http.ResponseWriter, name, contentType string) {
-	data, err := webFS.ReadFile(name)
-	if err != nil {
-		log.Printf("读取内嵌页面失败: %v", err)
+	w.Header().Set("Cache-Control", cachePolicy)
+	w.Header().Set("Vary", "Accept-Encoding")
+	if err := preloadStaticAssets(); err != nil {
+		log.Printf("读取内嵌静态资源失败: %v", err)
 		writeError(w, http.StatusInternalServerError, "服务暂时不可用")
 		return
 	}
-	w.Header().Set("Content-Type", contentType)
-	_, _ = w.Write(data)
+	asset, ok := staticAssets[r.URL.Path]
+	if !ok {
+		writeError(w, http.StatusNotFound, "页面不存在")
+		return
+	}
+	useGzip := acceptsGzip(r.Header.Get("Accept-Encoding"))
+	body, etag := asset.identity, asset.etag
+	if useGzip {
+		body, etag = asset.compressed, asset.gzipETag
+	}
+	w.Header().Set("Content-Type", asset.contentType)
+	w.Header().Set("ETag", etag)
+	if entityTagMatches(strings.Join(r.Header.Values("If-None-Match"), ","), etag, true) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if useGzip {
+		w.Header().Set("Content-Encoding", "gzip")
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	_, _ = w.Write(body)
 }
 
 // serveHTML 在输出前把 __SITE_TITLE__ 占位符替换为当前站点标题（已做 HTML 转义）。
 func (s *server) serveHTML(w http.ResponseWriter, name string) {
-	data, err := webFS.ReadFile(name)
-	if err != nil {
-		log.Printf("读取内嵌页面失败: %v", err)
+	if err := preloadStaticAssets(); err != nil {
+		log.Printf("预加载内嵌页面失败: %v", err)
+		writeError(w, http.StatusInternalServerError, "服务暂时不可用")
+		return
+	}
+	data, ok := embeddedHTML[name]
+	if !ok {
+		log.Printf("找不到内嵌页面: %s", name)
 		writeError(w, http.StatusInternalServerError, "服务暂时不可用")
 		return
 	}
 	title := html.EscapeString(s.store.config().SiteTitle)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(strings.ReplaceAll(string(data), "__SITE_TITLE__", title)))
+	_, _ = w.Write(bytes.ReplaceAll(data, []byte("__SITE_TITLE__"), []byte(title)))
 }
 
 func (s *server) handleData(w http.ResponseWriter, r *http.Request) {
@@ -1409,6 +1601,7 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			SessionTimeoutDays *int    `json:"session_timeout_days"`
 			SiteTitle          *string `json:"site_title"`
 			PasswordEnabled    *bool   `json:"password_enabled"`
+			LoginLogLimit      *int    `json:"login_log_limit"`
 		}
 		if err := decodeJSONBody(w, r, &raw); err != nil {
 			writeError(w, http.StatusBadRequest, "请求体格式无效")
@@ -1424,6 +1617,13 @@ func (s *server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if raw.PasswordEnabled != nil {
 			cfg.PasswordEnabled = *raw.PasswordEnabled
+		}
+		if raw.LoginLogLimit != nil {
+			if *raw.LoginLogLimit < minLoginLogLimit || *raw.LoginLogLimit > maxLoginLogLimit {
+				writeError(w, http.StatusBadRequest, "login_log_limit 必须是 1–1000 的整数")
+				return
+			}
+			cfg.LoginLogLimit = *raw.LoginLogLimit
 		}
 		if err := validateConfig(cfg); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -1557,6 +1757,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
 	now := time.Now()
 	if s.limiter.blocked(ip, now) {
+		s.recordLoginLog(r, false, "rate_limited")
 		s.loginBusy(w)
 		return
 	}
@@ -1566,22 +1767,26 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Proof     string `json:"proof"`
 	}
 	if err := decodeJSONBodyWithLimit(w, r, &payload, maxLoginBody); err != nil {
+		s.recordLoginLog(r, false, "invalid_request")
 		s.loginFailed(w)
 		return
 	}
 
 	if secureCookie && s.limiter.challengeRequired(ip, time.Now()) {
 		if payload.Challenge == "" || payload.Proof == "" {
+			s.recordLoginLog(r, false, "challenge_required")
 			s.loginFailedWithChallenge(w, ip, time.Now())
 			return
 		}
 		if !s.challengeStore().verifyAndConsume(ip, payload.Challenge, payload.Proof, time.Now()) {
+			s.recordLoginLog(r, false, "invalid_challenge")
 			s.loginFailedWithChallenge(w, ip, time.Now())
 			return
 		}
 	}
 
 	if !s.acquireLoginSlot() {
+		s.recordLoginLog(r, false, "system_busy")
 		s.loginBusy(w)
 		return
 	}
@@ -1590,6 +1795,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if s.limiter.blocked(ip, time.Now()) {
 		s.hashMu.Unlock()
 		s.releaseLoginSlot()
+		s.recordLoginLog(r, false, "rate_limited")
 		s.loginBusy(w)
 		return
 	}
@@ -1597,6 +1803,7 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.hashMu.Unlock()
 	s.releaseLoginSlot()
 	if !valid {
+		s.recordLoginLog(r, false, "invalid_credentials")
 		if s.limiter.recordFailure(ip, time.Now()) && secureCookie {
 			s.loginFailedWithChallenge(w, ip, time.Now())
 			return
@@ -1611,10 +1818,12 @@ func (s *server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	token, err := s.sessions.create(time.Now(), ip, userAgent)
 	if err != nil {
 		log.Printf("创建会话失败: %v", err)
+		s.recordLoginLog(r, false, "session_error")
 		s.loginFailed(w)
 		return
 	}
 	s.limiter.recordSuccess(ip)
+	s.recordLoginLog(r, true, "")
 	s.setSessionCookie(w, token, cfg, secureCookie)
 	writeJSON(w, http.StatusOK, apiOK{OK: true})
 }
@@ -1802,6 +2011,9 @@ func validIcon(icon string) bool {
 func validateConfig(cfg Config) error {
 	if cfg.SessionTimeoutDays < minSessionDays || cfg.SessionTimeoutDays > maxSessionDays {
 		return errors.New("session_timeout_days 必须是 1–400 的整数")
+	}
+	if cfg.LoginLogLimit != 0 && (cfg.LoginLogLimit < minLoginLogLimit || cfg.LoginLogLimit > maxLoginLogLimit) {
+		return errors.New("login_log_limit 必须是 1–1000 的整数")
 	}
 	title := strings.TrimSpace(cfg.SiteTitle)
 	if title == "" || utf8.RuneCountInString(title) > maxTitleRunes {
@@ -2134,6 +2346,11 @@ func (s *server) gzipMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/data" {
 			w.Header().Add("Vary", "Accept-Encoding")
+		}
+		// Static assets use their own precompressed immutable-in-memory variants.
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			next.ServeHTTP(w, r)
+			return
 		}
 		// Navigation serves its precompressed snapshot with its own validators.
 		// Never create a gzip stream for bodyless preflight responses.

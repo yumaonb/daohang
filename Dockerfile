@@ -5,13 +5,15 @@ FROM --platform=$BUILDPLATFORM golang:1.23-alpine AS build
 WORKDIR /src
 
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 
-COPY main.go ./
+COPY main.go login_logs.go ./
 COPY web ./web
 
 # This project intentionally publishes only a 32-bit ARMv7 image.
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 \
     go build -trimpath -ldflags="-s -w" -o /out/daohang .
 
 FROM arm32v7/alpine:3.22

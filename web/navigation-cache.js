@@ -304,10 +304,12 @@
       check(token, startupControl);
       if (readLocal(PREFERENCE) !== startupPreference) throw fault("INVALIDATED", "导航设置已在其他标签页变更，请重新加载");
       const record = persistent ? reusableRecord(raw) : null;
-      if (raw && !record) publish(message("cleared", raw.scope === scope ? "storage-cleanup" : "scope"));
-      const markerChangedByCleanup = raw && !record;
-      const expectedControl = markerChangedByCleanup ? control() : startupControl;
-      await replaceDisk(record, undefined, () => check(token, expectedControl));
+      const needsCleanup = Boolean(raw && !record);
+      if (needsCleanup) publish(message("cleared", raw.scope === scope ? "storage-cleanup" : "scope"));
+      const expectedControl = needsCleanup ? control() : startupControl;
+      // A valid snapshot is already durable. Keep it in place instead of opening
+      // a read-write transaction that clears and rewrites the same record.
+      if (needsCleanup) await replaceDisk(null, undefined, () => check(token, expectedControl));
       check(token, expectedControl);
       if (record) { memory = record; retained = true; }
       // A control record is locally acknowledged only when both durable state

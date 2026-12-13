@@ -64,7 +64,7 @@ TRUSTED_PROXY_CIDRS=127.0.0.0/8,::1/128
 ./nav
 ```
 
-Windows 下构建和运行 `nav.exe` 即可。仓库中的 `1.bat` 只是本地开发时执行 `go run .` 的快捷脚本，正式运行建议直接使用编译后的二进制。
+Windows 下可运行 `go build -o nav.exe .` 构建，再启动 `nav.exe`。本仓库不依赖 `1.bat` 等本地快捷脚本。
 
 ## 配置
 
@@ -97,6 +97,10 @@ SITE_ORIGINS=https://nav.example.com,https://backup.example.com
 4. 只有代理来源可信时才设置 `TRUST_PROXY=true`，并让 `TRUSTED_PROXY_CIDRS` 尽量精确。
 5. 不要绕过反向代理直接暴露应用端口。公网来源必须使用 HTTPS。
 6. 建议在反向代理层限制登录请求速率和并发连接数，以应对多个 IP 的分布式尝试。
+
+## 部署方式说明
+
+Cloudflare Pages 静态托管是可选方案；也可以继续在同一局域网中直接访问 Go 单体服务，由 Go 同时提供嵌入式页面和 API。局域网直连下静态文件使用可重新验证的浏览器缓存策略；HTML 仍按需获取最新内容。两种方式均保留，不要求迁移。
 
 ## 可选：Cloudflare Pages 静态前端
 
