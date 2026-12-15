@@ -538,7 +538,7 @@
 
     const scriptPromise = new Promise((resolve, reject) => {
       const script = document.createElement("script");
-      script.src = assetURL("edit.js", "/assets/edit.js?v=20261213-1");
+      script.src = assetURL("edit.js", "/assets/edit.js?v=20261215-1");
       script.async = true;
       script.addEventListener("load", resolve, { once: true });
       script.addEventListener("error", () => reject(new Error("编辑模式加载失败")), { once: true });
@@ -804,14 +804,12 @@
     try {
       await ensureEditor();
       await window.NavigationEditor.enter();
-      setIconButtonLoading(elements.editButton, false);
-      state.loadingEditor = false;
-      syncChrome();
     } catch (error) {
+      setStatus("编辑模式暂不可用，已返回浏览模式。" + (error?.message || "请稍后重试"), "error");
+    } finally {
       setIconButtonLoading(elements.editButton, false);
       state.loadingEditor = false;
       syncChrome();
-      setStatus(error.message + "，请刷新页面后重试", "error");
     }
   }
 

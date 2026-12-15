@@ -568,10 +568,6 @@
 
   async function buildEditor() {
     const generation = ++buildGeneration;
-    resetNodeMaps();
-    draft = app.getDraft();
-    captureDirtyBaseline();
-    editorEmpty = null;
     const categoriesFragment = document.createDocumentFragment();
     for (const category of draft.categories) categoriesFragment.append(createCategoryNode(category, true));
     elements.categories.replaceChildren(categoriesFragment);
@@ -1091,14 +1087,19 @@
   async function enter() {
     const scrollX = window.scrollX;
     const scrollY = window.scrollY;
-    app.enterEditing();
-    resetDirtyTracking();
-    installControls();
-    busy = true;
-    elements.categories.inert = true;
-    updateStructureControls();
-    updateChrome();
     try {
+      // Initialization can fail before buildEditor; every partial step must roll back.
+      app.enterEditing();
+      // Controls need the current draft and node maps, even before rendering starts.
+      resetNodeMaps();
+      draft = app.getDraft();
+      captureDirtyBaseline();
+      editorEmpty = null;
+      installControls();
+      busy = true;
+      elements.categories.inert = true;
+      updateStructureControls();
+      updateChrome();
       await buildEditor();
       busy = false;
       elements.categories.inert = false;
@@ -1110,8 +1111,11 @@
       busy = false;
       elements.categories.inert = false;
       buildGeneration += 1;
-      app.exitEditing();
-      removeControls();
+      try {
+        app.exitEditing();
+      } finally {
+        removeControls();
+      }
       throw error;
     }
   }
